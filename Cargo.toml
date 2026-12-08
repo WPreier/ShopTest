@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["sim/kern", "sim/ebics"]
+members = ["sim/kern", "sim/ebics", "sim/paket"]
 
 [workspace.package]
 version = "0.1.0"
