@@ -7,13 +7,19 @@ Test-Applikation für PPCShop. Dieses Repository enthält zuerst die zwei **Simu
 | `sim-kern` | `sim/kern` | gemeinsame Teile: simulierte Uhr, TARGET-Kalender, IBAN-Prüfung, Beträge in Cent |
 | `ebics-sim` | `sim/ebics` | virtuelle Bank: EBICS 3.0 (H005), pain.001/008, pain.002, camt.052/053/054, Rückgaben, Empfängerüberprüfung |
 | `paket-sim` | `sim/paket` | virtueller Paketdienst: REST mit OAuth-Token, Etiketten (PDF, ZPL), Statuslauf, Webhooks, Retouren, Abrechnung |
+| `tsa-sim` | `sim/tsa` | virtueller Zeitstempeldienst nach RFC 3161 (Stellvertreter für einen qualifizierten eIDAS-Dienst, V-39) |
+| `worm-sim` | `sim/worm` | virtueller WORM-Speicher: S3-Teilmenge mit SigV4, Versionierung und Object Lock (COMPLIANCE/GOVERNANCE), O-09 |
+| `signier-sim` | `sim/signier` | virtueller Signierdienst (Signier-VM): Protokoll v1 mit HMAC je Client, Journal-Siegel Ed25519 + ML-DSA-65, O-32 |
 
-Sprache Rust (Edition 2024), kein `unsafe`, keine externen Dienste. Beide Simulatoren laufen ohne Datenbank im Speicher.
+Sprache Rust (Edition 2024), kein `unsafe`, keine externen Dienste. Alle Simulatoren laufen ohne Datenbank im Speicher.
 
 ```sh
-cargo test --workspace            # 42 Tests, darunter SIM-01 bis SIM-16
+cargo test --workspace            # 50 Tests, darunter SIM-01 bis SIM-16
 cargo run -p ebics-sim            # virtuelle Bank auf 127.0.0.1:8090
 cargo run -p paket-sim            # virtueller Paketdienst auf 127.0.0.1:8091
+cargo run -p tsa-sim              # Zeitstempeldienst auf 127.0.0.1:8092 (POST /tsa)
+cargo run -p worm-sim             # WORM-Speicher auf 127.0.0.1:8093
+cargo run -p signier-sim          # Signierdienst auf 127.0.0.1:8094
 ```
 
 ## Simulierte Zeit
@@ -132,6 +138,20 @@ Alle `/v1`-Aufrufe sind je Kunde begrenzt (Standard 60 je simulierter Minute). D
 * Preise und Zuschläge sind Beispielwerte, keine Tarife eines bestimmten Dienstes.
 * Der QR-Code wird als Inhalt (`qr_inhalt`) geliefert, nicht als Bild.
 
+## Zeitstempel, WORM und Signierdienst
+
+Die drei Simulatoren sind die **provisorische Gegenseite** der Verträge in ShopPlan (V-39 Zeitstempel, O-09 WORM, O-32 Signier-VM). PPCShop testet seinen Siegellauf (`ppc-ledger zeitstempeln`, `worm-ablegen`, entfernter Signierer) gegen sie. Sie sind absichtlich mit **anderen Bibliotheken** gebaut als PPCShop (RustCrypto statt AWS-LC), damit zwei unabhängige Umsetzungen einander prüfen.
+
+Steuer-API wie bei den anderen Simulatoren: Kopf `x-steuer-token`, wenn ein Token gesetzt ist. `POST /steuer/uhr` stellt die Uhr nur vorwärts, `POST /steuer/stoerung` setzt eine Störung für die nächsten `n` Anfragen.
+
+| Simulator | Umgebung | Steuer-API | Störungen |
+|---|---|---|---|
+| `tsa-sim` | `TSASIM_ADRESSE`, `TSASIM_UHR_START`, `TSASIM_STEUER_TOKEN`, `TSASIM_ANKER_DATEI` (schreibt das CA-Zertifikat als PEM) | `GET /steuer/anker.pem`, `uhr`, `stoerung`, `GET /steuer/protokoll` | `ablehnen`, `falscher_hash`, `falsche_nonce`, `fremder_schluessel`, `intern`, `verzoegern` |
+| `worm-sim` | `WORMSIM_ADRESSE`, `WORMSIM_UHR_START`, `WORMSIM_STEUER_TOKEN`, `WORMSIM_ZUGANG` (`id:geheim`), `WORMSIM_BUCKET` | `bucket`, `zugang`, `uhr`, `stoerung`, `GET /steuer/objekte` | `intern`, `drosseln` (503 SlowDown), `sperre_vergessen` (Sperre wird nicht gesetzt) |
+| `signier-sim` | `SIGNIERSIM_ADRESSE`, `SIGNIERSIM_SCHLUESSEL_ID`, `SIGNIERSIM_CLIENT` (`id:hex`), `SIGNIERSIM_OEFFENTLICH_DATEI`, `SIGNIERSIM_UHR_START`, `SIGNIERSIM_STEUER_TOKEN` | `GET /steuer/schluessel`, `client`, `uhr`, `stoerung`, `protokoll` | `intern`, `verzoegern`, `falsche_signatur`, `anderer_koerper`, `ablehnen` |
+
+Grenzen: Die TSA-Zertifikate sind selbst ausgestellt (ECDSA P-256) und **nicht qualifiziert**; der WORM-Simulator kennt nur PUT/GET/HEAD/DELETE auf Objekte und Versionen; der Signier-Simulator hält seinen Zustand nur im Speicher und beginnt nach einem Neustart wieder bei Siegel 1.
+
 ## Szenarien
 
 Die Tests folgen ShopPlan `tests/szenarien.md`:
@@ -141,6 +161,9 @@ Die Tests folgen ShopPlan `tests/szenarien.md`:
 | SIM-01 bis SIM-10 (Bank) | `sim/ebics/tests/szenarien.rs` |
 | SIM-10 (Zeitüberschreitung über HTTP) | `sim/ebics/tests/http.rs` |
 | SIM-11 bis SIM-16 (Paketdienst) | `sim/paket/tests/szenarien.rs` |
+| Zeitstempel über HTTP | `sim/tsa/tests/http.rs` |
+| WORM-Sperre und SigV4 | `sim/worm/src/s3.rs` (Modultests) |
+| Signierdienst Protokoll v1 | `sim/signier/tests/protokoll.rs` |
 
 Weitere Tests prüfen Segmente, die Nonce-Wiederholung, Sammelbuchung und Deckung, geschlossene Konten, die Lastschrift-Vorlaufzeit, die Ratenbegrenzung, die Idempotenz, den Tokenablauf und das ZPL-Etikett.
 

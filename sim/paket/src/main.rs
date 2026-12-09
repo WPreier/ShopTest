@@ -23,7 +23,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(pfad) = std::env::var("PAKETSIM_PLZ_CSV") {
         orte.laden(&std::fs::read_to_string(pfad)?);
     }
-    let z = Zustand::neu(Paketdienst::neu(uhr, orte), std::env::var("PAKETSIM_STEUER_TOKEN").ok());
+    let z = Zustand::neu(
+        Paketdienst::neu(uhr, orte),
+        std::env::var("PAKETSIM_STEUER_TOKEN").ok(),
+    );
     if let Ok(k) = std::env::var("PAKETSIM_KUNDE")
         && let Some((id, geheim)) = k.split_once(':')
     {

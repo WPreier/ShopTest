@@ -2,16 +2,26 @@
 
 /// Muster der Code-128-Zeichen 0 bis 106 (Strich, Lücke, … in Moduleinheiten).
 pub const MUSTER: [&str; 107] = [
-    "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312", "132212", "221213", //
-    "221312", "231212", "112232", "122132", "122231", "113222", "123122", "123221", "223211", "221132", //
-    "221231", "213212", "223112", "312131", "311222", "321122", "321221", "312212", "322112", "322211", //
-    "212123", "212321", "232121", "111323", "131123", "131321", "112313", "132113", "132311", "211313", //
-    "231113", "231311", "112133", "112331", "132131", "113123", "113321", "133121", "313121", "211331", //
-    "231131", "213113", "213311", "213131", "311123", "311321", "331121", "312113", "312311", "332111", //
-    "314111", "221411", "431111", "111224", "111422", "121124", "121421", "141122", "141221", "112214", //
-    "112412", "122114", "122411", "142112", "142211", "241211", "221114", "413111", "241112", "134111", //
-    "111242", "121142", "121241", "114212", "124112", "124211", "411212", "421112", "421211", "212141", //
-    "214121", "412121", "111143", "111341", "131141", "114113", "114311", "411113", "411311", "113141", //
+    "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312", "132212",
+    "221213", //
+    "221312", "231212", "112232", "122132", "122231", "113222", "123122", "123221", "223211",
+    "221132", //
+    "221231", "213212", "223112", "312131", "311222", "321122", "321221", "312212", "322112",
+    "322211", //
+    "212123", "212321", "232121", "111323", "131123", "131321", "112313", "132113", "132311",
+    "211313", //
+    "231113", "231311", "112133", "112331", "132131", "113123", "113321", "133121", "313121",
+    "211331", //
+    "231131", "213113", "213311", "213131", "311123", "311321", "331121", "312113", "312311",
+    "332111", //
+    "314111", "221411", "431111", "111224", "111422", "121124", "121421", "141122", "141221",
+    "112214", //
+    "112412", "122114", "122411", "142112", "142211", "241211", "221114", "413111", "241112",
+    "134111", //
+    "111242", "121142", "121241", "114212", "124112", "124211", "411212", "421112", "421211",
+    "212141", //
+    "214121", "412121", "111143", "111341", "131141", "114113", "114311", "411113", "411311",
+    "113141", //
     "114131", "311141", "411131", "211412", "211214", "211232", "2331112",
 ];
 
@@ -27,10 +37,20 @@ pub fn code128(text: &str) -> Option<Vec<u8>> {
         }
         werte.push((c - 32) as usize);
     }
-    let pruef = werte.iter().enumerate().map(|(i, w)| if i == 0 { *w } else { w * i }).sum::<usize>() % 103;
+    let pruef = werte
+        .iter()
+        .enumerate()
+        .map(|(i, w)| if i == 0 { *w } else { w * i })
+        .sum::<usize>()
+        % 103;
     werte.push(pruef);
     werte.push(STOP);
-    Some(werte.iter().flat_map(|w| MUSTER[*w].bytes().map(|b| b - b'0')).collect())
+    Some(
+        werte
+            .iter()
+            .flat_map(|w| MUSTER[*w].bytes().map(|b| b - b'0'))
+            .collect(),
+    )
 }
 
 /// Liest Code-128-B-Breiten zurück in Text (prüft Start, Prüfzeichen und Stopp).
@@ -39,7 +59,9 @@ pub fn code128_lesen(breiten: &[u8]) -> Option<String> {
         return None;
     }
     let (rumpf, stopp) = breiten.split_at(breiten.len() - 7);
-    if stopp.iter().map(|b| (b + b'0') as char).collect::<String>() != MUSTER[STOP] || rumpf.len() % 6 != 0 {
+    if stopp.iter().map(|b| (b + b'0') as char).collect::<String>() != MUSTER[STOP]
+        || rumpf.len() % 6 != 0
+    {
         return None;
     }
     let werte: Vec<usize> = rumpf
@@ -53,7 +75,12 @@ pub fn code128_lesen(breiten: &[u8]) -> Option<String> {
         return None;
     }
     let (daten, pruef) = werte.split_at(werte.len() - 1);
-    let soll = daten.iter().enumerate().map(|(i, w)| if i == 0 { *w } else { w * i }).sum::<usize>() % 103;
+    let soll = daten
+        .iter()
+        .enumerate()
+        .map(|(i, w)| if i == 0 { *w } else { w * i })
+        .sum::<usize>()
+        % 103;
     if soll != pruef[0] {
         return None;
     }
@@ -94,9 +121,17 @@ pub fn pdf(i: &Inhalt) -> Vec<u8> {
     let mut s = String::new();
     let mut y = hoehe - 30.0;
     let zeile = |s: &mut String, groesse: u32, text: &str, y: f64| {
-        s.push_str(&format!("BT /F1 {groesse} Tf 20 {y:.1} Td ({}) Tj ET\n", pdf_text(text)));
+        s.push_str(&format!(
+            "BT /F1 {groesse} Tf 20 {y:.1} Td ({}) Tj ET\n",
+            pdf_text(text)
+        ));
     };
-    zeile(&mut s, 9, &format!("Absender: {}", i.absender.join(", ")), y);
+    zeile(
+        &mut s,
+        9,
+        &format!("Absender: {}", i.absender.join(", ")),
+        y,
+    );
     y -= 30.0;
     zeile(&mut s, 11, "Empfänger:", y);
     for e in &i.empfaenger {
@@ -104,7 +139,17 @@ pub fn pdf(i: &Inhalt) -> Vec<u8> {
         zeile(&mut s, 14, e, y);
     }
     y -= 26.0;
-    zeile(&mut s, 10, &format!("{} · {:.2} kg · {}", i.produkt, f64::from(i.gewicht_g) / 1000.0, i.hinweis), y);
+    zeile(
+        &mut s,
+        10,
+        &format!(
+            "{} · {:.2} kg · {}",
+            i.produkt,
+            f64::from(i.gewicht_g) / 1000.0,
+            i.hinweis
+        ),
+        y,
+    );
     if let Some(b) = code128(i.sendungsnummer) {
         let gesamt: u32 = b.iter().map(|x| u32::from(*x)).sum();
         let modul = (breite - 40.0) / f64::from(gesamt + 20);
@@ -122,9 +167,12 @@ pub fn pdf(i: &Inhalt) -> Vec<u8> {
     let objekte = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {breite} {hoehe}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {breite} {hoehe}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+        ),
         format!("<< /Length {} >>\nstream\n{s}endstream", s.len()),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_string(),
     ];
     let mut pdf = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut versatz = Vec::new();
@@ -133,11 +181,19 @@ pub fn pdf(i: &Inhalt) -> Vec<u8> {
         pdf.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", n + 1).as_bytes());
     }
     let xref = pdf.len();
-    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objekte.len() + 1).as_bytes());
+    pdf.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objekte.len() + 1).as_bytes(),
+    );
     for v in versatz {
         pdf.extend_from_slice(format!("{v:010} 00000 n \n").as_bytes());
     }
-    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objekte.len() + 1).as_bytes());
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objekte.len() + 1
+        )
+        .as_bytes(),
+    );
     pdf
 }
 
@@ -145,14 +201,27 @@ pub fn pdf(i: &Inhalt) -> Vec<u8> {
 pub fn zpl(i: &Inhalt) -> String {
     let fd = |t: &str| t.replace(['^', '~'], " ");
     let mut z = String::from("^XA^CI28\n");
-    z.push_str(&format!("^FO40,30^A0N,22,22^FDAbsender: {}^FS\n", fd(&i.absender.join(", "))));
+    z.push_str(&format!(
+        "^FO40,30^A0N,22,22^FDAbsender: {}^FS\n",
+        fd(&i.absender.join(", "))
+    ));
     let mut y = 90;
     for e in &i.empfaenger {
         z.push_str(&format!("^FO40,{y}^A0N,40,40^FD{}^FS\n", fd(e)));
         y += 50;
     }
-    z.push_str(&format!("^FO40,{}^A0N,26,26^FD{} {:.2} kg {}^FS\n", y + 20, fd(i.produkt), f64::from(i.gewicht_g) / 1000.0, fd(i.hinweis)));
-    z.push_str(&format!("^FO40,{}^BY3^BCN,160,Y,N,N^FD{}^FS\n", y + 80, fd(i.sendungsnummer)));
+    z.push_str(&format!(
+        "^FO40,{}^A0N,26,26^FD{} {:.2} kg {}^FS\n",
+        y + 20,
+        fd(i.produkt),
+        f64::from(i.gewicht_g) / 1000.0,
+        fd(i.hinweis)
+    ));
+    z.push_str(&format!(
+        "^FO40,{}^BY3^BCN,160,Y,N,N^FD{}^FS\n",
+        y + 80,
+        fd(i.sendungsnummer)
+    ));
     z.push_str("^XZ\n");
     z
 }
@@ -188,7 +257,11 @@ mod tests {
         let p = pdf(&Inhalt {
             sendungsnummer: "PPS00000000017",
             absender: vec!["PPC".into(), "7441 Pilgersdorf".into()],
-            empfaenger: vec!["Müller (Büro)".into(), "Hauptstraße 1".into(), "7000 Eisenstadt".into()],
+            empfaenger: vec![
+                "Müller (Büro)".into(),
+                "Hauptstraße 1".into(),
+                "7000 Eisenstadt".into(),
+            ],
             gewicht_g: 1250,
             produkt: "Standard",
             hinweis: "",
@@ -197,13 +270,25 @@ mod tests {
         assert!(t.starts_with("%PDF-1.4") && t.trim_end().ends_with("%%EOF"));
         assert!(t.contains("M\\374ller \\(B\\374ro\\)"));
         // xref-Versatz stimmt
-        let start: usize = t.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
+        let start: usize = t
+            .rsplit("startxref\n")
+            .next()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
         assert!(p[start..].starts_with(b"xref"));
         // Jeder Objektversatz zeigt auf "n 0 obj".
         let xref = String::from_utf8_lossy(&p[start..]).into_owned();
         for (n, zeile) in xref.lines().skip(3).take(5).enumerate() {
             let v: usize = zeile[..10].parse().unwrap();
-            assert!(p[v..].starts_with(format!("{} 0 obj", n + 1).as_bytes()), "Objekt {}", n + 1);
+            assert!(
+                p[v..].starts_with(format!("{} 0 obj", n + 1).as_bytes()),
+                "Objekt {}",
+                n + 1
+            );
         }
     }
 }

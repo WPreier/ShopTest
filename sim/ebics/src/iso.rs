@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 use roxmltree::{Document, Node};
-use sim_kern::{betrag_lesen, betrag_text, xml::text as x, Cent};
+use sim_kern::{Cent, betrag_lesen, betrag_text, xml::text as x};
 
 /// Fehler, der die ganze Datei zurückweist (Gruppenstatus RJCT).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,18 +15,23 @@ pub struct DateiFehler {
 }
 
 fn fehler(grund: &'static str, text: impl Into<String>) -> DateiFehler {
-    DateiFehler { grund, text: text.into() }
+    DateiFehler {
+        grund,
+        text: text.into(),
+    }
 }
 
 fn kind<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
-    n.children().find(|c| c.is_element() && c.tag_name().name() == name)
+    n.children()
+        .find(|c| c.is_element() && c.tag_name().name() == name)
 }
 
 fn kinder<'a, 'i>(n: Node<'a, 'i>, name: &'a str) -> impl Iterator<Item = Node<'a, 'i>> + 'a
 where
     'i: 'a,
 {
-    n.children().filter(move |c| c.is_element() && c.tag_name().name() == name)
+    n.children()
+        .filter(move |c| c.is_element() && c.tag_name().name() == name)
 }
 
 /// Text am Pfad `a/b/c` unter `n`.
@@ -75,12 +80,18 @@ pub struct Pain001 {
 
 /// Liest pain.001 und prüft Gruppenkopf, Anzahl und Kontrollsumme.
 pub fn pain001_lesen(xml: &str) -> Result<Pain001, DateiFehler> {
-    let doc = Document::parse(xml).map_err(|e| fehler("FF01", format!("kein gültiges XML: {e}")))?;
+    let doc =
+        Document::parse(xml).map_err(|e| fehler("FF01", format!("kein gültiges XML: {e}")))?;
     let wurzel = doc.root_element();
-    let init = kind(wurzel, "CstmrCdtTrfInitn").ok_or_else(|| fehler("FF01", "CstmrCdtTrfInitn fehlt"))?;
+    let init =
+        kind(wurzel, "CstmrCdtTrfInitn").ok_or_else(|| fehler("FF01", "CstmrCdtTrfInitn fehlt"))?;
     let kopf = kind(init, "GrpHdr").ok_or_else(|| fehler("FF01", "GrpHdr fehlt"))?;
-    let msg_id = pfad(kopf, "MsgId").filter(|s| !s.is_empty()).ok_or_else(|| fehler("FF01", "MsgId fehlt"))?;
-    let anzahl: usize = pfad(kopf, "NbOfTxs").and_then(|s| s.parse().ok()).ok_or_else(|| fehler("FF01", "NbOfTxs fehlt"))?;
+    let msg_id = pfad(kopf, "MsgId")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| fehler("FF01", "MsgId fehlt"))?;
+    let anzahl: usize = pfad(kopf, "NbOfTxs")
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| fehler("FF01", "NbOfTxs fehlt"))?;
     let kontrollsumme = match pfad(kopf, "CtrlSum") {
         Some(s) => Some(betrag_lesen(&s).ok_or_else(|| fehler("AM10", "CtrlSum ungültig"))?),
         None => None,
@@ -101,7 +112,10 @@ pub fn pain001_lesen(xml: &str) -> Result<Pain001, DateiFehler> {
             posten.push(Ueberweisung {
                 end_to_end: pfad(tx, "PmtId/EndToEndId").unwrap_or_default(),
                 betrag: amt.and_then(|a| a.text()).and_then(betrag_lesen),
-                waehrung: amt.and_then(|a| a.attribute("Ccy")).unwrap_or("").to_string(),
+                waehrung: amt
+                    .and_then(|a| a.attribute("Ccy"))
+                    .unwrap_or("")
+                    .to_string(),
                 empfaenger_name: pfad(tx, "Cdtr/Nm").unwrap_or_default(),
                 empfaenger_iban: pfad(tx, "CdtrAcct/Id/IBAN").unwrap_or_default(),
                 zweck: pfad(tx, "RmtInf/Ustrd").unwrap_or_default(),
@@ -122,15 +136,30 @@ pub fn pain001_lesen(xml: &str) -> Result<Pain001, DateiFehler> {
         return Err(fehler("FF01", "keine Überweisung enthalten"));
     }
     if gezaehlt != anzahl {
-        return Err(fehler("AM18", format!("NbOfTxs {anzahl}, enthalten {gezaehlt}")));
+        return Err(fehler(
+            "AM18",
+            format!("NbOfTxs {anzahl}, enthalten {gezaehlt}"),
+        ));
     }
     if let Some(ks) = kontrollsumme {
-        let summe: Cent = bloecke.iter().flat_map(|b| &b.posten).map(|p| p.betrag.unwrap_or(0)).sum();
+        let summe: Cent = bloecke
+            .iter()
+            .flat_map(|b| &b.posten)
+            .map(|p| p.betrag.unwrap_or(0))
+            .sum();
         if summe != ks {
-            return Err(fehler("AM10", format!("CtrlSum {} statt {}", betrag_text(ks), betrag_text(summe))));
+            return Err(fehler(
+                "AM10",
+                format!("CtrlSum {} statt {}", betrag_text(ks), betrag_text(summe)),
+            ));
         }
     }
-    Ok(Pain001 { msg_id, anzahl, kontrollsumme, bloecke })
+    Ok(Pain001 {
+        msg_id,
+        anzahl,
+        kontrollsumme,
+        bloecke,
+    })
 }
 
 // ---------------------------------------------------------------- pain.008
@@ -178,31 +207,53 @@ pub struct Pain008 {
 /// Land, Prüfziffer (Modulo 97 über die nationale Kennung ohne Geschäftsbereich), Länge.
 pub fn glaeubiger_id_gueltig(id: &str) -> bool {
     let id = id.trim().to_ascii_uppercase();
-    if id.len() < 8 || id.len() > 35 || !id.is_ascii() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    if id.len() < 8
+        || id.len() > 35
+        || !id.is_ascii()
+        || !id.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
         return false;
     }
     let b = id.as_bytes();
-    if !b[0].is_ascii_uppercase() || !b[1].is_ascii_uppercase() || !b[2].is_ascii_digit() || !b[3].is_ascii_digit() {
+    if !b[0].is_ascii_uppercase()
+        || !b[1].is_ascii_uppercase()
+        || !b[2].is_ascii_digit()
+        || !b[3].is_ascii_digit()
+    {
         return false;
     }
     let national = &id[7..];
     let pruef = format!("{national}{}00", &id[..2]);
     let mut rest: u32 = 0;
     for c in pruef.chars() {
-        let wert = if c.is_ascii_digit() { c as u32 - '0' as u32 } else { c as u32 - 'A' as u32 + 10 };
-        rest = if wert >= 10 { (rest * 100 + wert) % 97 } else { (rest * 10 + wert) % 97 };
+        let wert = if c.is_ascii_digit() {
+            c as u32 - '0' as u32
+        } else {
+            c as u32 - 'A' as u32 + 10
+        };
+        rest = if wert >= 10 {
+            (rest * 100 + wert) % 97
+        } else {
+            (rest * 10 + wert) % 97
+        };
     }
     let soll = 98 - rest;
     id[2..4].parse::<u32>().ok() == Some(soll)
 }
 
 pub fn pain008_lesen(xml: &str) -> Result<Pain008, DateiFehler> {
-    let doc = Document::parse(xml).map_err(|e| fehler("FF01", format!("kein gültiges XML: {e}")))?;
+    let doc =
+        Document::parse(xml).map_err(|e| fehler("FF01", format!("kein gültiges XML: {e}")))?;
     let wurzel = doc.root_element();
-    let init = kind(wurzel, "CstmrDrctDbtInitn").ok_or_else(|| fehler("FF01", "CstmrDrctDbtInitn fehlt"))?;
+    let init = kind(wurzel, "CstmrDrctDbtInitn")
+        .ok_or_else(|| fehler("FF01", "CstmrDrctDbtInitn fehlt"))?;
     let kopf = kind(init, "GrpHdr").ok_or_else(|| fehler("FF01", "GrpHdr fehlt"))?;
-    let msg_id = pfad(kopf, "MsgId").filter(|s| !s.is_empty()).ok_or_else(|| fehler("FF01", "MsgId fehlt"))?;
-    let anzahl: usize = pfad(kopf, "NbOfTxs").and_then(|s| s.parse().ok()).ok_or_else(|| fehler("FF01", "NbOfTxs fehlt"))?;
+    let msg_id = pfad(kopf, "MsgId")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| fehler("FF01", "MsgId fehlt"))?;
+    let anzahl: usize = pfad(kopf, "NbOfTxs")
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| fehler("FF01", "NbOfTxs fehlt"))?;
     let kontrollsumme = match pfad(kopf, "CtrlSum") {
         Some(s) => Some(betrag_lesen(&s).ok_or_else(|| fehler("AM10", "CtrlSum ungültig"))?),
         None => None,
@@ -221,10 +272,15 @@ pub fn pain008_lesen(xml: &str) -> Result<Pain008, DateiFehler> {
         if !matches!(sequenz.as_str(), "FRST" | "RCUR" | "OOFF" | "FNAL") {
             return Err(fehler("FF01", "SeqTp ungültig"));
         }
-        let faelligkeit = pfad(pi, "ReqdColltnDt").and_then(|s| datum(&s)).ok_or_else(|| fehler("DT01", "ReqdColltnDt fehlt"))?;
+        let faelligkeit = pfad(pi, "ReqdColltnDt")
+            .and_then(|s| datum(&s))
+            .ok_or_else(|| fehler("DT01", "ReqdColltnDt fehlt"))?;
         let glaeubiger_id = pfad(pi, "CdtrSchmeId/Id/PrvtId/Othr/Id").unwrap_or_default();
         if !glaeubiger_id_gueltig(&glaeubiger_id) {
-            return Err(fehler("CH16", format!("Gläubiger-ID ungültig: {glaeubiger_id}")));
+            return Err(fehler(
+                "CH16",
+                format!("Gläubiger-ID ungültig: {glaeubiger_id}"),
+            ));
         }
         let mut posten = Vec::new();
         for tx in kinder(pi, "DrctDbtTxInf") {
@@ -232,7 +288,10 @@ pub fn pain008_lesen(xml: &str) -> Result<Pain008, DateiFehler> {
             posten.push(Lastschrift {
                 end_to_end: pfad(tx, "PmtId/EndToEndId").unwrap_or_default(),
                 betrag: amt.and_then(|a| a.text()).and_then(betrag_lesen),
-                waehrung: amt.and_then(|a| a.attribute("Ccy")).unwrap_or("").to_string(),
+                waehrung: amt
+                    .and_then(|a| a.attribute("Ccy"))
+                    .unwrap_or("")
+                    .to_string(),
                 mandat: pfad(tx, "DrctDbtTx/MndtRltdInf/MndtId").unwrap_or_default(),
                 mandat_datum: pfad(tx, "DrctDbtTx/MndtRltdInf/DtOfSgntr").and_then(|s| datum(&s)),
                 zahler_name: pfad(tx, "Dbtr/Nm").unwrap_or_default(),
@@ -257,15 +316,30 @@ pub fn pain008_lesen(xml: &str) -> Result<Pain008, DateiFehler> {
         return Err(fehler("FF01", "keine Lastschrift enthalten"));
     }
     if gezaehlt != anzahl {
-        return Err(fehler("AM18", format!("NbOfTxs {anzahl}, enthalten {gezaehlt}")));
+        return Err(fehler(
+            "AM18",
+            format!("NbOfTxs {anzahl}, enthalten {gezaehlt}"),
+        ));
     }
     if let Some(ks) = kontrollsumme {
-        let summe: Cent = bloecke.iter().flat_map(|b| &b.posten).map(|p| p.betrag.unwrap_or(0)).sum();
+        let summe: Cent = bloecke
+            .iter()
+            .flat_map(|b| &b.posten)
+            .map(|p| p.betrag.unwrap_or(0))
+            .sum();
         if summe != ks {
-            return Err(fehler("AM10", format!("CtrlSum {} statt {}", betrag_text(ks), betrag_text(summe))));
+            return Err(fehler(
+                "AM10",
+                format!("CtrlSum {} statt {}", betrag_text(ks), betrag_text(summe)),
+            ));
         }
     }
-    Ok(Pain008 { msg_id, anzahl, kontrollsumme, bloecke })
+    Ok(Pain008 {
+        msg_id,
+        anzahl,
+        kontrollsumme,
+        bloecke,
+    })
 }
 
 // ---------------------------------------------------------------- pain.002
@@ -298,8 +372,14 @@ pub struct Statusbericht {
 pub fn pain002_schreiben(s: &Statusbericht) -> String {
     let mut o = String::new();
     o.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
-    o.push_str(r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.10"><CstmrPmtStsRpt>"#);
-    o.push_str(&format!("<GrpHdr><MsgId>{}</MsgId><CreDtTm>{}</CreDtTm></GrpHdr>", x(&s.msg_id), s.erstellt.format("%Y-%m-%dT%H:%M:%SZ")));
+    o.push_str(
+        r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.10"><CstmrPmtStsRpt>"#,
+    );
+    o.push_str(&format!(
+        "<GrpHdr><MsgId>{}</MsgId><CreDtTm>{}</CreDtTm></GrpHdr>",
+        x(&s.msg_id),
+        s.erstellt.format("%Y-%m-%dT%H:%M:%SZ")
+    ));
     o.push_str(&format!(
         "<OrgnlGrpInfAndSts><OrgnlMsgId>{}</OrgnlMsgId><OrgnlMsgNmId>{}</OrgnlMsgNmId><OrgnlNbOfTxs>{}</OrgnlNbOfTxs><GrpSts>{}</GrpSts>",
         x(&s.orig_msg_id),
@@ -312,9 +392,16 @@ pub fn pain002_schreiben(s: &Statusbericht) -> String {
     }
     o.push_str("</OrgnlGrpInfAndSts>");
     for b in &s.bloecke {
-        o.push_str(&format!("<OrgnlPmtInfAndSts><OrgnlPmtInfId>{}</OrgnlPmtInfId>", x(&b.pmt_inf_id)));
+        o.push_str(&format!(
+            "<OrgnlPmtInfAndSts><OrgnlPmtInfId>{}</OrgnlPmtInfId>",
+            x(&b.pmt_inf_id)
+        ));
         for p in &b.posten {
-            o.push_str(&format!("<TxInfAndSts><OrgnlEndToEndId>{}</OrgnlEndToEndId><TxSts>{}</TxSts>", x(&p.end_to_end), p.status));
+            o.push_str(&format!(
+                "<TxInfAndSts><OrgnlEndToEndId>{}</OrgnlEndToEndId><TxSts>{}</TxSts>",
+                x(&p.end_to_end),
+                p.status
+            ));
             if let Some(g) = p.grund {
                 o.push_str(&format!("<StsRsnInf><Rsn><Cd>{g}</Cd></Rsn></StsRsnInf>"));
             }
@@ -416,12 +503,22 @@ fn buchung_xml(b: &Buchung) -> String {
     }
     for e in &b.einzelheiten {
         o.push_str("<TxDtls><Refs>");
-        o.push_str(&format!("<EndToEndId>{}</EndToEndId>", x(if e.end_to_end.is_empty() { "NOTPROVIDED" } else { &e.end_to_end })));
+        o.push_str(&format!(
+            "<EndToEndId>{}</EndToEndId>",
+            x(if e.end_to_end.is_empty() {
+                "NOTPROVIDED"
+            } else {
+                &e.end_to_end
+            })
+        ));
         if let Some(m) = &e.mandat {
             o.push_str(&format!("<MndtId>{}</MndtId>", x(m)));
         }
         o.push_str("</Refs>");
-        o.push_str(&format!("<Amt Ccy=\"EUR\">{}</Amt>", betrag_text(e.betrag.abs())));
+        o.push_str(&format!(
+            "<Amt Ccy=\"EUR\">{}</Amt>",
+            betrag_text(e.betrag.abs())
+        ));
         // Gegenpartei: bei Gutschrift der Zahler (Dbtr), bei Belastung der Empfänger (Cdtr).
         let rolle = if b.betrag < 0 { "Cdtr" } else { "Dbtr" };
         o.push_str(&format!(
@@ -454,17 +551,34 @@ pub fn camt_schreiben(c: &Camt) -> String {
     let zeit = c.erstellt.format("%Y-%m-%dT%H:%M:%SZ");
     let mut o = String::new();
     o.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
-    o.push_str(&format!("<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:{ns}\"><{wurzel}>"));
-    o.push_str(&format!("<GrpHdr><MsgId>{}</MsgId><CreDtTm>{zeit}</CreDtTm></GrpHdr>", x(&c.msg_id)));
-    o.push_str(&format!("<{block}><Id>{}-{}</Id><ElctrncSeqNb>{}</ElctrncSeqNb><CreDtTm>{zeit}</CreDtTm>", x(&c.msg_id), c.folgenummer, c.folgenummer));
-    o.push_str(&format!("<FrToDt><FrDtTm>{}T00:00:00</FrDtTm><ToDtTm>{}T23:59:59</ToDtTm></FrToDt>", c.von, c.bis));
+    o.push_str(&format!(
+        "<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:{ns}\"><{wurzel}>"
+    ));
+    o.push_str(&format!(
+        "<GrpHdr><MsgId>{}</MsgId><CreDtTm>{zeit}</CreDtTm></GrpHdr>",
+        x(&c.msg_id)
+    ));
+    o.push_str(&format!(
+        "<{block}><Id>{}-{}</Id><ElctrncSeqNb>{}</ElctrncSeqNb><CreDtTm>{zeit}</CreDtTm>",
+        x(&c.msg_id),
+        c.folgenummer,
+        c.folgenummer
+    ));
+    o.push_str(&format!(
+        "<FrToDt><FrDtTm>{}T00:00:00</FrDtTm><ToDtTm>{}T23:59:59</ToDtTm></FrToDt>",
+        c.von, c.bis
+    ));
     o.push_str(&format!(
         "<Acct><Id><IBAN>{}</IBAN></Id><Ccy>EUR</Ccy><Ownr><Nm>{}</Nm></Ownr><Svcr><FinInstnId><BICFI>PPCSATW1XXX</BICFI></FinInstnId></Svcr></Acct>",
         x(c.iban),
         x(c.inhaber)
     ));
     if let Some((anfang, schluss)) = c.salden {
-        let (a, s) = if c.art == CamtArt::Bericht052 { ("OPBD", "ITBD") } else { ("PRCD", "CLBD") };
+        let (a, s) = if c.art == CamtArt::Bericht052 {
+            ("OPBD", "ITBD")
+        } else {
+            ("PRCD", "CLBD")
+        };
         o.push_str(&saldo_xml(a, anfang, c.von));
         o.push_str(&saldo_xml(s, schluss, c.bis));
     }

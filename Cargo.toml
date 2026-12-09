@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["sim/kern", "sim/ebics", "sim/paket"]
+members = ["sim/kern", "sim/ebics", "sim/paket", "sim/tsa", "sim/worm", "sim/signier"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/WPreier/ShopTest"
@@ -26,6 +26,16 @@ rand = "0.8"
 hex = "0.4"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+jiff = "1"
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+cms = "0.2.3"
+der = { version = "0.7", features = ["alloc", "oid", "derive"] }
+x509-cert = "0.2"
+x509-tsp = "0.1"
+cmpv2 = "0.2"
+const-oid = { version = "0.9", features = ["db"] }
+ed25519-dalek = { version = "3", features = ["rand_core"] }
+ml-dsa = "0.1"
 sim-kern = { path = "sim/kern" }
 
 [workspace.lints.rust]

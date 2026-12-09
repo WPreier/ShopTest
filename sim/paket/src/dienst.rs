@@ -179,7 +179,10 @@ pub fn nummer_gueltig(n: &str) -> bool {
 }
 
 fn zeitpunkt(tag: NaiveDate, uhrzeit: NaiveTime) -> DateTime<Utc> {
-    ZONE.from_local_datetime(&tag.and_time(uhrzeit)).earliest().map(|z| z.with_timezone(&Utc)).unwrap_or_else(|| Utc.from_utc_datetime(&tag.and_time(uhrzeit)))
+    ZONE.from_local_datetime(&tag.and_time(uhrzeit))
+        .earliest()
+        .map(|z| z.with_timezone(&Utc))
+        .unwrap_or_else(|| Utc.from_utc_datetime(&tag.and_time(uhrzeit)))
 }
 
 fn hm(h: u32, m: u32) -> NaiveTime {
@@ -234,20 +237,34 @@ impl Paketdienst {
     /// Prüft einen Auftrag wie das Annahmesystem eines Paketdienstes.
     pub fn pruefen(&self, a: &Auftrag) -> Vec<Feldfehler> {
         let mut f = Vec::new();
-        let mut fehler = |feld: &str, code: &'static str, text: &str| f.push(Feldfehler { feld: feld.into(), code, text: text.into() });
+        let mut fehler = |feld: &str, code: &'static str, text: &str| {
+            f.push(Feldfehler {
+                feld: feld.into(),
+                code,
+                text: text.into(),
+            })
+        };
         let e = &a.empfaenger;
         if e.name.trim().is_empty() {
             fehler("empfaenger.name", "PFLICHTFELD", "Name fehlt");
         }
         if !matches!(e.land.as_str(), "AT" | "DE") {
-            fehler("empfaenger.land", "LAND_NICHT_ANGEBOTEN", "Zustellung nur nach AT und DE");
+            fehler(
+                "empfaenger.land",
+                "LAND_NICHT_ANGEBOTEN",
+                "Zustellung nur nach AT und DE",
+            );
         }
         if a.ziel == Ziel::Haustuer {
             if e.strasse.trim().is_empty() {
                 fehler("empfaenger.strasse", "PFLICHTFELD", "Straße fehlt");
             }
             if e.hausnummer.trim().is_empty() {
-                fehler("empfaenger.hausnummer", "HAUSNUMMER_FEHLT", "Hausnummer fehlt");
+                fehler(
+                    "empfaenger.hausnummer",
+                    "HAUSNUMMER_FEHLT",
+                    "Hausnummer fehlt",
+                );
             }
         } else {
             match &a.paketshop_id {
@@ -257,31 +274,57 @@ impl Paketdienst {
         }
         match self.orte.pruefen(&e.land, &e.plz, &e.ort) {
             Ok(()) => {}
-            Err(crate::orte::OrtFehler::PlzUnbekannt) => fehler("empfaenger.plz", "PLZ_UNBEKANNT", "Postleitzahl unbekannt"),
-            Err(crate::orte::OrtFehler::OrtPasstNicht(soll)) => fehler("empfaenger.ort", "ORT_PASST_NICHT", &format!("zur PLZ gehört {soll}")),
+            Err(crate::orte::OrtFehler::PlzUnbekannt) => {
+                fehler("empfaenger.plz", "PLZ_UNBEKANNT", "Postleitzahl unbekannt")
+            }
+            Err(crate::orte::OrtFehler::OrtPasstNicht(soll)) => fehler(
+                "empfaenger.ort",
+                "ORT_PASST_NICHT",
+                &format!("zur PLZ gehört {soll}"),
+            ),
         }
         if a.pakete.is_empty() {
             fehler("pakete", "PFLICHTFELD", "mindestens ein Paket");
         }
         for (i, p) in a.pakete.iter().enumerate() {
             if p.gewicht_g == 0 {
-                fehler(&format!("pakete[{i}].gewicht_g"), "PFLICHTFELD", "Gewicht fehlt");
+                fehler(
+                    &format!("pakete[{i}].gewicht_g"),
+                    "PFLICHTFELD",
+                    "Gewicht fehlt",
+                );
             }
             if p.gewicht_g > GEWICHT_MAX_G {
-                fehler(&format!("pakete[{i}].gewicht_g"), "GEWICHT_UEBER_GRENZE", "höchstens 31,5 kg je Paket");
+                fehler(
+                    &format!("pakete[{i}].gewicht_g"),
+                    "GEWICHT_UEBER_GRENZE",
+                    "höchstens 31,5 kg je Paket",
+                );
             }
             let laengste = p.laenge_cm.max(p.breite_cm).max(p.hoehe_cm);
             if laengste > LAENGE_MAX_CM {
-                fehler(&format!("pakete[{i}]"), "LAENGE_UEBER_GRENZE", "längste Seite höchstens 120 cm");
+                fehler(
+                    &format!("pakete[{i}]"),
+                    "LAENGE_UEBER_GRENZE",
+                    "längste Seite höchstens 120 cm",
+                );
             }
             let mut s = [p.laenge_cm, p.breite_cm, p.hoehe_cm];
             s.sort_unstable();
             if s[2] + 2 * (s[0] + s[1]) > GURTMASS_MAX_CM {
-                fehler(&format!("pakete[{i}]"), "GURTMASS_UEBER_GRENZE", "Länge + 2 × Breite + 2 × Höhe höchstens 300 cm");
+                fehler(
+                    &format!("pakete[{i}]"),
+                    "GURTMASS_UEBER_GRENZE",
+                    "Länge + 2 × Breite + 2 × Höhe höchstens 300 cm",
+                );
             }
         }
         if a.nachnahme_cent.is_some() {
-            fehler("nachnahme_cent", "NACHNAHME_NICHT_ANGEBOTEN", "Nachnahme wird nicht angeboten");
+            fehler(
+                "nachnahme_cent",
+                "NACHNAHME_NICHT_ANGEBOTEN",
+                "Nachnahme wird nicht angeboten",
+            );
         }
         if !matches!(a.produkt.as_str(), "standard" | "express") {
             fehler("produkt", "PRODUKT_UNBEKANNT", "standard oder express");
@@ -294,24 +337,46 @@ impl Paketdienst {
 
     pub fn etikett(&self, s: &Sendung) -> Vec<u8> {
         let a = &s.auftrag;
-        let abs = vec![a.absender.name.clone(), format!("{} {}", a.absender.plz, a.absender.ort)];
+        let abs = vec![
+            a.absender.name.clone(),
+            format!("{} {}", a.absender.plz, a.absender.ort),
+        ];
         let mut emp = vec![a.empfaenger.name.clone()];
         if a.ziel == Ziel::Paketshop {
-            let shop = a.paketshop_id.as_deref().and_then(|id| self.orte.paketshop(id)).map(|p| p.name.clone()).unwrap_or_default();
+            let shop = a
+                .paketshop_id
+                .as_deref()
+                .and_then(|id| self.orte.paketshop(id))
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
             emp.push(format!("c/o {shop}"));
         } else {
-            emp.push(format!("{} {}", a.empfaenger.strasse, a.empfaenger.hausnummer));
+            emp.push(format!(
+                "{} {}",
+                a.empfaenger.strasse, a.empfaenger.hausnummer
+            ));
         }
-        emp.push(format!("{}-{} {}", a.empfaenger.land, a.empfaenger.plz, a.empfaenger.ort));
+        emp.push(format!(
+            "{}-{} {}",
+            a.empfaenger.land, a.empfaenger.plz, a.empfaenger.ort
+        ));
         let inhalt = etikett::Inhalt {
             sendungsnummer: &s.sendungsnummer,
             absender: abs,
             empfaenger: emp,
             gewicht_g: a.pakete.iter().map(|p| p.gewicht_g).sum(),
-            produkt: if a.produkt == "express" { "Express" } else { "Standard" },
+            produkt: if a.produkt == "express" {
+                "Express"
+            } else {
+                "Standard"
+            },
             hinweis: if s.retoure { "RETOURE" } else { "" },
         };
-        if a.etikett_format == "zpl" { etikett::zpl(&inhalt).into_bytes() } else { etikett::pdf(&inhalt) }
+        if a.etikett_format == "zpl" {
+            etikett::zpl(&inhalt).into_bytes()
+        } else {
+            etikett::pdf(&inhalt)
+        }
     }
 
     /// Legt eine Sendung an. `Err` enthält die Feldfehler (HTTP 422).
@@ -338,7 +403,13 @@ impl Paketdienst {
             zuschlaege,
         };
         self.sendungen.insert(nr.clone(), s);
-        self.ereignis(&nr, jetzt, "angelegt", "Sendungsdaten elektronisch übermittelt", None);
+        self.ereignis(
+            &nr,
+            jetzt,
+            "angelegt",
+            "Sendungsdaten elektronisch übermittelt",
+            None,
+        );
         Ok(nr)
     }
 
@@ -367,7 +438,12 @@ impl Paketdienst {
         let abholung = zeitpunkt(tag, self.abholzeit);
         self.zaehler += 1;
         let id = format!("MAN-{}-{:04}", heute.format("%Y%m%d"), self.zaehler);
-        let nummern: Vec<String> = self.sendungen.values().filter(|s| s.status == "angelegt" && !s.retoure).map(|s| s.sendungsnummer.clone()).collect();
+        let nummern: Vec<String> = self
+            .sendungen
+            .values()
+            .filter(|s| s.status == "angelegt" && !s.retoure)
+            .map(|s| s.sendungsnummer.clone())
+            .collect();
         for n in &nummern {
             if let Some(s) = self.sendungen.get_mut(n) {
                 s.manifest = Some(id.clone());
@@ -380,22 +456,56 @@ impl Paketdienst {
 
     fn plane(&mut self, zeit: DateTime<Utc>, nr: &str, status: &'static str, text: &'static str) {
         self.zaehler += 1;
-        self.geplant.push(Geplant { zeit, nr: self.zaehler, sendung: nr.into(), status, text });
+        self.geplant.push(Geplant {
+            zeit,
+            nr: self.zaehler,
+            sendung: nr.into(),
+            status,
+            text,
+        });
     }
 
     /// Regulärer Lauf ab Übernahme.
     fn lauf_planen(&mut self, nr: &str, uebernahme: DateTime<Utc>) {
         let tag = uebernahme.with_timezone(&ZONE).date_naive();
         let zustelltag = kalender::naechster(tag);
-        let shop = self.sendungen.get(nr).map(|s| s.auftrag.ziel == Ziel::Paketshop).unwrap_or(false);
-        let express = self.sendungen.get(nr).map(|s| s.auftrag.produkt == "express").unwrap_or(false);
+        let shop = self
+            .sendungen
+            .get(nr)
+            .map(|s| s.auftrag.ziel == Ziel::Paketshop)
+            .unwrap_or(false);
+        let express = self
+            .sendungen
+            .get(nr)
+            .map(|s| s.auftrag.produkt == "express")
+            .unwrap_or(false);
         self.plane(uebernahme, nr, "uebernommen", "vom Zusteller übernommen");
-        self.plane(zeitpunkt(tag, hm(22, 0)), nr, "im_verteilzentrum", "im Verteilzentrum bearbeitet");
-        self.plane(zeitpunkt(zustelltag, hm(7, 30)), nr, "in_zustellung", "in Zustellung");
+        self.plane(
+            zeitpunkt(tag, hm(22, 0)),
+            nr,
+            "im_verteilzentrum",
+            "im Verteilzentrum bearbeitet",
+        );
+        self.plane(
+            zeitpunkt(zustelltag, hm(7, 30)),
+            nr,
+            "in_zustellung",
+            "in Zustellung",
+        );
         if shop {
-            self.plane(zeitpunkt(zustelltag, hm(11, 0)), nr, "im_paketshop", "im Paketshop zur Abholung bereit");
+            self.plane(
+                zeitpunkt(zustelltag, hm(11, 0)),
+                nr,
+                "im_paketshop",
+                "im Paketshop zur Abholung bereit",
+            );
         } else {
-            self.plane(zeitpunkt(zustelltag, if express { hm(9, 30) } else { hm(13, 15) }), nr, "zugestellt", "zugestellt");
+            self.plane(
+                zeitpunkt(zustelltag, if express { hm(9, 30) } else { hm(13, 15) }),
+                nr,
+                "zugestellt",
+                "zugestellt",
+            );
         }
     }
 
@@ -409,11 +519,17 @@ impl Paketdienst {
         let heute = jetzt.with_timezone(&ZONE).date_naive();
         let morgen = kalender::naechster(heute);
         let (status, text): (&'static str, &'static str) = match art {
-            "zustellversuch" => ("zustellversuch", "Empfänger nicht angetroffen, Benachrichtigung hinterlassen"),
+            "zustellversuch" => (
+                "zustellversuch",
+                "Empfänger nicht angetroffen, Benachrichtigung hinterlassen",
+            ),
             "adresse_falsch" => ("adresse_falsch", "Adresse unvollständig oder falsch"),
             "adresse_korrigiert" => ("adresse_korrigiert", "Adresse vom Zusteller korrigiert"),
             "beschaedigt" => ("beschaedigt", "Sendung beschädigt"),
-            "verloren" => ("verloren", "Sendung nicht auffindbar, Nachforschung eingeleitet"),
+            "verloren" => (
+                "verloren",
+                "Sendung nicht auffindbar, Nachforschung eingeleitet",
+            ),
             "annahme_verweigert" => ("annahme_verweigert", "Annahme verweigert"),
             "zugestellt" => ("zugestellt", "zugestellt"),
             "abgestellt" => ("zugestellt", "abgestellt am vereinbarten Ort"),
@@ -424,28 +540,67 @@ impl Paketdienst {
         self.geplant.retain(|g| g.sendung != nr);
         self.ereignis(nr, jetzt, status, text, foto);
         match status {
-            "zustellversuch" => self.plane(zeitpunkt(morgen, hm(11, 0)), nr, "im_paketshop", "im Paketshop zur Abholung bereit"),
+            "zustellversuch" => self.plane(
+                zeitpunkt(morgen, hm(11, 0)),
+                nr,
+                "im_paketshop",
+                "im Paketshop zur Abholung bereit",
+            ),
             "adresse_falsch" | "annahme_verweigert" => {
-                self.plane(zeitpunkt(morgen, hm(8, 0)), nr, "ruecklauf", "Rücksendung an den Absender");
-                self.plane(zeitpunkt(kalender::plus_geschaeftstage(heute, 3), hm(13, 0)), nr, "an_absender_zugestellt", "an den Absender zurückgestellt");
+                self.plane(
+                    zeitpunkt(morgen, hm(8, 0)),
+                    nr,
+                    "ruecklauf",
+                    "Rücksendung an den Absender",
+                );
+                self.plane(
+                    zeitpunkt(kalender::plus_geschaeftstage(heute, 3), hm(13, 0)),
+                    nr,
+                    "an_absender_zugestellt",
+                    "an den Absender zurückgestellt",
+                );
             }
             "adresse_korrigiert" => {
                 if let Some(s) = self.sendungen.get_mut(nr) {
                     s.zuschlaege.push(("Adresskorrektur".into(), 350));
                 }
-                self.plane(zeitpunkt(morgen, hm(13, 15)), nr, "zugestellt", "zugestellt");
+                self.plane(
+                    zeitpunkt(morgen, hm(13, 15)),
+                    nr,
+                    "zugestellt",
+                    "zugestellt",
+                );
             }
-            "beschaedigt" => self.plane(zeitpunkt(morgen, hm(13, 15)), nr, "zugestellt", "zugestellt (beschädigt)"),
+            "beschaedigt" => self.plane(
+                zeitpunkt(morgen, hm(13, 15)),
+                nr,
+                "zugestellt",
+                "zugestellt (beschädigt)",
+            ),
             _ => {}
         }
         Ok(())
     }
 
-    fn ereignis(&mut self, nr: &str, zeit: DateTime<Utc>, status: &str, text: &str, foto: Option<String>) {
-        let Some(s) = self.sendungen.get_mut(nr) else { return };
+    fn ereignis(
+        &mut self,
+        nr: &str,
+        zeit: DateTime<Utc>,
+        status: &str,
+        text: &str,
+        foto: Option<String>,
+    ) {
+        let Some(s) = self.sendungen.get_mut(nr) else {
+            return;
+        };
         s.status = status.into();
         s.geaendert = zeit;
-        s.ereignisse.push(Ereignis { zeit, status: status.into(), text: text.into(), foto_base64: foto });
+        s.ereignisse.push(Ereignis {
+            zeit,
+            status: status.into(),
+            text: text.into(),
+            foto_base64: foto,
+        });
         let koerper = serde_json::json!({
             "sendungsnummer": nr,
             "referenz": s.referenz,
@@ -458,9 +613,14 @@ impl Paketdienst {
     }
 
     fn webhook_melden(&mut self, koerper: String, zeit: DateTime<Utc>) {
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.webhook.geheimnis.as_bytes()).expect("HMAC nimmt jede Länge");
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.webhook.geheimnis.as_bytes())
+            .expect("HMAC nimmt jede Länge");
         mac.update(format!("{}.{koerper}", zeit.timestamp()).as_bytes());
-        let signatur = format!("t={},sha256={}", zeit.timestamp(), hex::encode(mac.finalize().into_bytes()));
+        let signatur = format!(
+            "t={},sha256={}",
+            zeit.timestamp(),
+            hex::encode(mac.finalize().into_bytes())
+        );
         if self.webhook.vertauschen {
             match self.zurueckgehalten.take() {
                 None => {
@@ -479,35 +639,63 @@ impl Paketdienst {
     }
 
     fn signieren(&self, koerper: &str, zeit: DateTime<Utc>) -> String {
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.webhook.geheimnis.as_bytes()).expect("HMAC nimmt jede Länge");
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.webhook.geheimnis.as_bytes())
+            .expect("HMAC nimmt jede Länge");
         mac.update(format!("{}.{koerper}", zeit.timestamp()).as_bytes());
-        format!("t={},sha256={}", zeit.timestamp(), hex::encode(mac.finalize().into_bytes()))
+        format!(
+            "t={},sha256={}",
+            zeit.timestamp(),
+            hex::encode(mac.finalize().into_bytes())
+        )
     }
 
     fn webhook_einreihen(&mut self, koerper: String, signatur: String, zeit: DateTime<Utc>) {
         let mal = if self.webhook.duplikate { 2 } else { 1 };
         for _ in 0..mal {
             self.zaehler += 1;
-            self.webhooks.push(Webhook { nr: self.zaehler, zeit, koerper: koerper.clone(), signatur: signatur.clone(), zugestellt: false });
+            self.webhooks.push(Webhook {
+                nr: self.zaehler,
+                zeit,
+                koerper: koerper.clone(),
+                signatur: signatur.clone(),
+                zugestellt: false,
+            });
         }
     }
 
     /// Arbeitet fällige Ereignisse bis zur aktuellen simulierten Zeit ab.
     pub fn verarbeiten(&mut self) {
         let jetzt = self.uhr.jetzt();
-        while let Some(i) = self.geplant.iter().enumerate().filter(|(_, g)| g.zeit <= jetzt).min_by_key(|(_, g)| (g.zeit, g.nr)).map(|(i, _)| i) {
+        while let Some(i) = self
+            .geplant
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.zeit <= jetzt)
+            .min_by_key(|(_, g)| (g.zeit, g.nr))
+            .map(|(i, _)| i)
+        {
             let g = self.geplant.swap_remove(i);
             self.ereignis(&g.sendung, g.zeit, g.status, g.text, None);
         }
     }
 
     /// Retoure mit Etikett und Abgabecode (für Abgabe ohne Drucker).
-    pub fn retoure(&mut self, kunde: Adresse, an: Adresse, referenz: &str) -> Result<(String, String), Vec<Feldfehler>> {
+    pub fn retoure(
+        &mut self,
+        kunde: Adresse,
+        an: Adresse,
+        referenz: &str,
+    ) -> Result<(String, String), Vec<Feldfehler>> {
         let a = Auftrag {
             referenz: referenz.into(),
             absender: kunde,
             empfaenger: an,
-            pakete: vec![Paket { gewicht_g: 1000, laenge_cm: 30, breite_cm: 20, hoehe_cm: 10 }],
+            pakete: vec![Paket {
+                gewicht_g: 1000,
+                laenge_cm: 30,
+                breite_cm: 20,
+                hoehe_cm: 10,
+            }],
             produkt: "standard".into(),
             ziel: Ziel::Haustuer,
             paketshop_id: None,
@@ -527,7 +715,13 @@ impl Paketdienst {
             Some(s) if s.retoure && s.status == "angelegt" => {}
             _ => return Err("keine offene Retoure".into()),
         }
-        self.ereignis(nr, jetzt, "im_paketshop_abgegeben", "im Paketshop abgegeben", None);
+        self.ereignis(
+            nr,
+            jetzt,
+            "im_paketshop_abgegeben",
+            "im Paketshop abgegeben",
+            None,
+        );
         self.lauf_planen(nr, jetzt + Duration::hours(2));
         Ok(())
     }
@@ -538,13 +732,25 @@ impl Paketdienst {
         let mut csv = String::from("sendungsnummer;referenz;angelegt;art;betrag_eur\n");
         for s in self.sendungen.values() {
             let t = s.angelegt.with_timezone(&ZONE).date_naive();
-            if t.format("%Y-%m").to_string() != format!("{jahr:04}-{monat:02}") || s.status == "storniert" {
+            if t.format("%Y-%m").to_string() != format!("{jahr:04}-{monat:02}")
+                || s.status == "storniert"
+            {
                 continue;
             }
             let art = if s.retoure { "Retoure" } else { "Versand" };
-            csv.push_str(&format!("{};{};{t};{art};{}\n", s.sendungsnummer, s.referenz.replace(';', ","), sim_kern::betrag_text(s.preis_cent)));
+            csv.push_str(&format!(
+                "{};{};{t};{art};{}\n",
+                s.sendungsnummer,
+                s.referenz.replace(';', ","),
+                sim_kern::betrag_text(s.preis_cent)
+            ));
             for (z, b) in &s.zuschlaege {
-                csv.push_str(&format!("{};{};{t};Zuschlag {z};{}\n", s.sendungsnummer, s.referenz.replace(';', ","), sim_kern::betrag_text(*b)));
+                csv.push_str(&format!(
+                    "{};{};{t};Zuschlag {z};{}\n",
+                    s.sendungsnummer,
+                    s.referenz.replace(';', ","),
+                    sim_kern::betrag_text(*b)
+                ));
             }
         }
         csv
@@ -557,7 +763,10 @@ impl Paketdienst {
     /// Sendungen, die sich seit `seit` geändert haben.
     pub fn aenderungen(&mut self, seit: DateTime<Utc>) -> Vec<&Sendung> {
         self.verarbeiten();
-        self.sendungen.values().filter(|s| s.geaendert > seit).collect()
+        self.sendungen
+            .values()
+            .filter(|s| s.geaendert > seit)
+            .collect()
     }
 }
 

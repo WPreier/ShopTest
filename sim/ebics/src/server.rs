@@ -7,8 +7,8 @@
 
 use crate::bank::{Bank, Stoerung};
 use crate::ebics::Status;
-use axum::extract::{Path, State};
 use axum::extract::Request;
+use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -29,7 +29,10 @@ pub struct Zustand {
 
 impl Zustand {
     pub fn neu(bank: Bank, steuer_token: Option<String>) -> Self {
-        Zustand { bank: Arc::new(Mutex::new(bank)), steuer_token }
+        Zustand {
+            bank: Arc::new(Mutex::new(bank)),
+            steuer_token,
+        }
     }
     fn bank(&self) -> std::sync::MutexGuard<'_, Bank> {
         self.bank.lock().unwrap_or_else(|e| e.into_inner())
@@ -98,7 +101,11 @@ async fn vop(State(z): State<Zustand>, Json(a): Json<VopAnfrage>) -> Json<Value>
 /// Prüft den Kopf `x-steuer-token`, bevor der Körper gelesen wird.
 async fn darf(State(z): State<Zustand>, anfrage: Request, weiter: Next) -> Response {
     if let Some(t) = &z.steuer_token
-        && anfrage.headers().get("x-steuer-token").and_then(|v| v.to_str().ok()) != Some(t.as_str())
+        && anfrage
+            .headers()
+            .get("x-steuer-token")
+            .and_then(|v| v.to_str().ok())
+            != Some(t.as_str())
     {
         return (StatusCode::UNAUTHORIZED, "x-steuer-token fehlt oder falsch").into_response();
     }
@@ -118,7 +125,10 @@ struct TeilnehmerAnfrage {
 }
 
 async fn teilnehmer(State(z): State<Zustand>, Json(a): Json<TeilnehmerAnfrage>) -> Response {
-    z.bank().teilnehmer.insert((a.partner.clone(), a.user.clone()), crate::ebics::Teilnehmer::neu(&a.partner, &a.user, &a.name));
+    z.bank().teilnehmer.insert(
+        (a.partner.clone(), a.user.clone()),
+        crate::ebics::Teilnehmer::neu(&a.partner, &a.user, &a.name),
+    );
     Json(json!({ "status": "Neu" })).into_response()
 }
 
@@ -129,7 +139,10 @@ async fn freischalten(State(z): State<Zustand>, Json(a): Json<TeilnehmerAnfrage>
             t.status = Status::Bereit;
             Json(json!({ "status": "Bereit" })).into_response()
         }
-        Some(t) => fehler(format!("Status {:?}: INI und HIA müssen vorliegen", t.status)),
+        Some(t) => fehler(format!(
+            "Status {:?}: INI und HIA müssen vorliegen",
+            t.status
+        )),
         None => (StatusCode::NOT_FOUND, "Teilnehmer unbekannt").into_response(),
     }
 }
@@ -146,7 +159,13 @@ struct KontoAnfrage {
 }
 
 async fn konto(State(z): State<Zustand>, Json(a): Json<KontoAnfrage>) -> Response {
-    match z.bank().konto_anlegen(&a.iban, &a.inhaber, a.partner.as_deref(), a.saldo_cent, a.kreditrahmen_cent) {
+    match z.bank().konto_anlegen(
+        &a.iban,
+        &a.inhaber,
+        a.partner.as_deref(),
+        a.saldo_cent,
+        a.kreditrahmen_cent,
+    ) {
         Ok(()) => Json(json!({ "iban": iban::normalisieren(&a.iban) })).into_response(),
         Err(e) => fehler(e),
     }
@@ -171,7 +190,10 @@ struct FremdAnfrage {
 }
 
 async fn fremdkonto(State(z): State<Zustand>, Json(a): Json<FremdAnfrage>) -> Response {
-    match z.bank().fremdkonto(&a.iban, &a.name, a.geschlossen, a.deckung_cent) {
+    match z
+        .bank()
+        .fremdkonto(&a.iban, &a.name, a.geschlossen, a.deckung_cent)
+    {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => fehler(e),
     }
@@ -190,7 +212,14 @@ struct EingangAnfrage {
 }
 
 async fn eingang(State(z): State<Zustand>, Json(a): Json<EingangAnfrage>) -> Response {
-    match z.bank().eingang(&a.an_iban, a.betrag_cent, &a.von_name, &a.von_iban, &a.zweck, &a.end_to_end) {
+    match z.bank().eingang(
+        &a.an_iban,
+        a.betrag_cent,
+        &a.von_name,
+        &a.von_iban,
+        &a.zweck,
+        &a.end_to_end,
+    ) {
         Ok(b) => Json(json!({ "referenz": b.referenz })).into_response(),
         Err(e) => fehler(e),
     }
@@ -209,7 +238,9 @@ fn zwei() -> u32 {
 }
 
 async fn regel(State(z): State<Zustand>, Json(a): Json<RegelAnfrage>) -> Response {
-    z.bank().regeln.insert(iban::normalisieren(&a.iban), (a.grund, a.geschaeftstage));
+    z.bank()
+        .regeln
+        .insert(iban::normalisieren(&a.iban), (a.grund, a.geschaeftstage));
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -220,7 +251,9 @@ struct MandatAnfrage {
 }
 
 async fn b2b_mandat(State(z): State<Zustand>, Json(a): Json<MandatAnfrage>) -> Response {
-    z.bank().b2b_mandate.insert((iban::normalisieren(&a.iban), a.mandat));
+    z.bank()
+        .b2b_mandate
+        .insert((iban::normalisieren(&a.iban), a.mandat));
     Json(json!({ "ok": true })).into_response()
 }
 
