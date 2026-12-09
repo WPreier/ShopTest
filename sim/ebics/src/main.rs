@@ -18,10 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(h) = std::env::var("PPCSIM_HOST_ID") {
         einst.host_id = h;
     }
-    let bits = std::env::var("PPCSIM_SCHLUESSEL_BITS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(2048);
+    let bits = std::env::var("PPCSIM_SCHLUESSEL_BITS").ok().and_then(|s| s.parse().ok()).unwrap_or(2048);
     let uhr = match std::env::var("PPCSIM_UHR_START") {
         Ok(s) => Uhr::fest(chrono::DateTime::parse_from_rfc3339(&s)?.with_timezone(&chrono::Utc)),
         Err(_) => Uhr::echt(),

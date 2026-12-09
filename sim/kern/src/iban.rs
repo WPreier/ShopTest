@@ -27,10 +27,7 @@ fn laenge(land: &str) -> Option<usize> {
 
 /// Entfernt Leerzeichen und macht Großbuchstaben.
 pub fn normalisieren(iban: &str) -> String {
-    iban.chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_uppercase()
+    iban.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_uppercase()
 }
 
 /// Prüft Aufbau, Länge (für bekannte Länder) und Prüfziffer.
@@ -40,11 +37,7 @@ pub fn gueltig(iban: &str) -> bool {
         return false;
     }
     let b = i.as_bytes();
-    if !b[0].is_ascii_uppercase()
-        || !b[1].is_ascii_uppercase()
-        || !b[2].is_ascii_digit()
-        || !b[3].is_ascii_digit()
-    {
+    if !b[0].is_ascii_uppercase() || !b[1].is_ascii_uppercase() || !b[2].is_ascii_digit() || !b[3].is_ascii_digit() {
         return false;
     }
     if !b.iter().all(|c| c.is_ascii_alphanumeric()) {
@@ -56,11 +49,7 @@ pub fn gueltig(iban: &str) -> bool {
     let umgestellt = format!("{}{}", &i[4..], &i[..4]);
     let mut rest: u32 = 0;
     for c in umgestellt.chars() {
-        let wert = if c.is_ascii_digit() {
-            c as u32 - '0' as u32
-        } else {
-            c as u32 - 'A' as u32 + 10
-        };
+        let wert = if c.is_ascii_digit() { c as u32 - '0' as u32 } else { c as u32 - 'A' as u32 + 10 };
         if wert >= 10 {
             rest = (rest * 100 + wert) % 97;
         } else {
@@ -76,16 +65,8 @@ pub fn at(blz: &str, konto: &str) -> String {
     let pruef = format!("{bban}AT00");
     let mut rest: u32 = 0;
     for c in pruef.chars() {
-        let wert = if c.is_ascii_digit() {
-            c as u32 - '0' as u32
-        } else {
-            c as u32 - 'A' as u32 + 10
-        };
-        rest = if wert >= 10 {
-            (rest * 100 + wert) % 97
-        } else {
-            (rest * 10 + wert) % 97
-        };
+        let wert = if c.is_ascii_digit() { c as u32 - '0' as u32 } else { c as u32 - 'A' as u32 + 10 };
+        rest = if wert >= 10 { (rest * 100 + wert) % 97 } else { (rest * 10 + wert) % 97 };
     }
     format!("AT{:02}{bban}", 98 - rest)
 }

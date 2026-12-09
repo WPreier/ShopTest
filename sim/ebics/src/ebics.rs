@@ -53,34 +53,14 @@ pub struct Teilnehmer {
 
 impl Teilnehmer {
     pub fn neu(partner: &str, user: &str, name: &str) -> Self {
-        Teilnehmer {
-            partner: partner.into(),
-            user: user.into(),
-            name: name.into(),
-            status: Status::Neu,
-            signatur: None,
-            hia: false,
-            nonces: HashSet::new(),
-        }
+        Teilnehmer { partner: partner.into(), user: user.into(), name: name.into(), status: Status::Neu, signatur: None, hia: false, nonces: HashSet::new() }
     }
 }
 
 #[derive(Debug, Clone)]
 pub enum Transaktion {
-    Upload {
-        partner: String,
-        user: String,
-        dienst: String,
-        signatur: Vec<u8>,
-        segmente: u32,
-        naechstes: u32,
-        daten: Vec<u8>,
-    },
-    Download {
-        partner: String,
-        dokument: u64,
-        segmente: Vec<Vec<u8>>,
-    },
+    Upload { partner: String, user: String, dienst: String, signatur: Vec<u8>, segmente: u32, naechstes: u32, daten: Vec<u8> },
+    Download { partner: String, dokument: u64, segmente: Vec<Vec<u8>> },
 }
 
 // ------------------------------------------------------------ Kodierung
@@ -101,22 +81,15 @@ pub fn entpacken(daten: &[u8]) -> Option<Vec<u8>> {
 
 /// Daten für die Unterschrift A006: ohne CR, LF und Strg-Z.
 pub fn fuer_unterschrift(daten: &[u8]) -> Vec<u8> {
-    daten
-        .iter()
-        .copied()
-        .filter(|b| !matches!(b, b'\r' | b'\n' | 0x1a))
-        .collect()
+    daten.iter().copied().filter(|b| !matches!(b, b'\r' | b'\n' | 0x1a)).collect()
 }
 
 fn suche<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
-    n.descendants()
-        .find(|c| c.is_element() && c.tag_name().name() == name)
+    n.descendants().find(|c| c.is_element() && c.tag_name().name() == name)
 }
 
 fn text(n: Node, name: &str) -> Option<String> {
-    suche(n, name)
-        .and_then(|c| c.text())
-        .map(|t| t.trim().to_string())
+    suche(n, name).and_then(|c| c.text()).map(|t| t.trim().to_string())
 }
 
 fn schluessel_lesen(n: Node) -> Option<RsaPublicKey> {
@@ -136,20 +109,10 @@ fn schluessel_xml(k: &RsaPublicKey) -> String {
 // ------------------------------------------------------------ Antworten
 
 fn bericht(c: Code) -> String {
-    format!(
-        "<ReturnCode>{}</ReturnCode><ReportText>[{}]</ReportText>",
-        c.nummer(),
-        c.text()
-    )
+    format!("<ReturnCode>{}</ReturnCode><ReportText>[{}]</ReportText>", c.nummer(), c.text())
 }
 
-fn antwort(
-    technisch: Code,
-    fachlich: Code,
-    statisch: &str,
-    veraenderlich: &str,
-    body: &str,
-) -> String {
+fn antwort(technisch: Code, fachlich: Code, statisch: &str, veraenderlich: &str, body: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ebicsResponse xmlns=\"{NS}\" Version=\"H005\" Revision=\"1\"><header authenticate=\"true\"><static>{statisch}</static><mutable>{veraenderlich}{}</mutable></header><AuthSignature/><body>{body}<ReturnCode authenticate=\"true\">{}</ReturnCode></body></ebicsResponse>",
         bericht(technisch),
@@ -197,11 +160,7 @@ impl Bank {
 
     fn hev(&self, w: Node) -> String {
         let host_ok = text(w, "HostID").as_deref() == Some(self.einst.host_id.as_str());
-        let c = if host_ok {
-            codes::OK
-        } else {
-            codes::INVALID_HOST_ID
-        };
+        let c = if host_ok { codes::OK } else { codes::INVALID_HOST_ID };
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ebicsHEVResponse xmlns=\"http://www.ebics.org/H000\"><SystemReturnCode><ReturnCode>{}</ReturnCode><ReportText>[{}]</ReportText></SystemReturnCode><VersionNumber ProtocolVersion=\"H005\">03.00</VersionNumber></ebicsHEVResponse>",
             c.nummer(),
@@ -215,10 +174,7 @@ impl Bank {
         }
         let partner = text(w, "PartnerID").ok_or(codes::INVALID_REQUEST)?;
         let user = text(w, "UserID").ok_or(codes::INVALID_REQUEST)?;
-        if !self
-            .teilnehmer
-            .contains_key(&(partner.clone(), user.clone()))
-        {
+        if !self.teilnehmer.contains_key(&(partner.clone(), user.clone())) {
             return Err(codes::USER_UNKNOWN);
         }
         Ok((partner, user))
@@ -230,10 +186,7 @@ impl Bank {
             Err(c) => return schluessel_antwort(c, c, ""),
         };
         let art = text(w, "AdminOrderType").unwrap_or_default();
-        let Some(daten) = text(w, "OrderData")
-            .and_then(|d| B64.decode(d).ok())
-            .and_then(|d| entpacken(&d))
-        else {
+        let Some(daten) = text(w, "OrderData").and_then(|d| B64.decode(d).ok()).and_then(|d| entpacken(&d)) else {
             return schluessel_antwort(codes::OK, codes::INVALID_ORDER_DATA_FORMAT, "");
         };
         let Ok(inhalt) = String::from_utf8(daten) else {
@@ -256,30 +209,21 @@ impl Bank {
                 }
                 match schluessel_lesen(od.root_element()) {
                     Some(k) => t.signatur = Some(k),
-                    None => {
-                        return schluessel_antwort(codes::OK, codes::INVALID_ORDER_DATA_FORMAT, "");
-                    }
+                    None => return schluessel_antwort(codes::OK, codes::INVALID_ORDER_DATA_FORMAT, ""),
                 }
             }
             "HIA" => {
                 if t.hia {
                     return schluessel_antwort(codes::OK, codes::INVALID_USER_OR_USER_STATE, "");
                 }
-                let ok = text(od.root_element(), "AuthenticationVersion").as_deref()
-                    == Some("X002")
+                let ok = text(od.root_element(), "AuthenticationVersion").as_deref() == Some("X002")
                     && text(od.root_element(), "EncryptionVersion").as_deref() == Some("E002");
                 if !ok {
                     return schluessel_antwort(codes::OK, codes::INVALID_ORDER_DATA_FORMAT, "");
                 }
                 t.hia = true;
             }
-            _ => {
-                return schluessel_antwort(
-                    codes::INVALID_ORDER_TYPE,
-                    codes::INVALID_ORDER_TYPE,
-                    "",
-                );
-            }
+            _ => return schluessel_antwort(codes::INVALID_ORDER_TYPE, codes::INVALID_ORDER_TYPE, ""),
         }
         if t.signatur.is_some() && t.hia {
             t.status = Status::Eingereicht;
@@ -296,11 +240,7 @@ impl Bank {
             return schluessel_antwort(codes::INVALID_ORDER_TYPE, codes::INVALID_ORDER_TYPE, "");
         }
         if self.teilnehmer[&(partner, user)].status != Status::Bereit {
-            return schluessel_antwort(
-                codes::INVALID_USER_OR_USER_STATE,
-                codes::INVALID_USER_OR_USER_STATE,
-                "",
-            );
+            return schluessel_antwort(codes::INVALID_USER_OR_USER_STATE, codes::INVALID_USER_OR_USER_STATE, "");
         }
         let k = schluessel_xml(&self.bank_schluessel.to_public_key());
         let inhalt = format!(
@@ -308,11 +248,7 @@ impl Bank {
             x(&self.einst.host_id)
         );
         let daten = B64.encode(packen(inhalt.as_bytes()));
-        schluessel_antwort(
-            codes::OK,
-            codes::OK,
-            &format!("<DataTransfer><OrderData>{daten}</OrderData></DataTransfer>"),
-        )
+        schluessel_antwort(codes::OK, codes::OK, &format!("<DataTransfer><OrderData>{daten}</OrderData></DataTransfer>"))
     }
 
     fn anfrage(&mut self, w: Node) -> String {
@@ -332,10 +268,7 @@ impl Bank {
         };
         let nonce = text(w, "Nonce").unwrap_or_default();
         {
-            let t = self
-                .teilnehmer
-                .get_mut(&(partner.clone(), user.clone()))
-                .expect("geprüft");
+            let t = self.teilnehmer.get_mut(&(partner.clone(), user.clone())).expect("geprüft");
             if t.status != Status::Bereit {
                 return fehler_antwort(codes::INVALID_USER_OR_USER_STATE);
             }
@@ -348,15 +281,10 @@ impl Bank {
         let nachricht = text(w, "MsgName").unwrap_or_default();
         match art.as_str() {
             "BTU" => {
-                if !matches!(
-                    (dienst.as_str(), nachricht.as_str()),
-                    ("SCT", "pain.001") | ("SDD", "pain.008")
-                ) {
+                if !matches!((dienst.as_str(), nachricht.as_str()), ("SCT", "pain.001") | ("SDD", "pain.008")) {
                     return fehler_antwort(codes::INVALID_ORDER_PARAMS);
                 }
-                let segmente: u32 = text(w, "NumSegments")
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0);
+                let segmente: u32 = text(w, "NumSegments").and_then(|s| s.parse().ok()).unwrap_or(0);
                 if segmente == 0 {
                     return fehler_antwort(codes::INVALID_REQUEST);
                 }
@@ -381,18 +309,7 @@ impl Bank {
                     return antwort(codes::OK, codes::SIGNATURE_VERIFICATION_FAILED, "", "", "");
                 };
                 let id = self.neue_tx_id();
-                self.transaktionen.insert(
-                    id.clone(),
-                    Transaktion::Upload {
-                        partner,
-                        user,
-                        dienst,
-                        signatur: wert,
-                        segmente,
-                        naechstes: 1,
-                        daten: Vec::new(),
-                    },
-                );
+                self.transaktionen.insert(id.clone(), Transaktion::Upload { partner, user, dienst, signatur: wert, segmente, naechstes: 1, daten: Vec::new() });
                 antwort(
                     codes::OK,
                     codes::OK,
@@ -404,10 +321,7 @@ impl Bank {
             "BTD" => {
                 let dienst_ok = matches!(
                     (dienst.as_str(), nachricht.as_str()),
-                    ("PSR", "pain.002")
-                        | ("EOP", "camt.053")
-                        | ("REP", "camt.054")
-                        | ("STM", "camt.052")
+                    ("PSR", "pain.002") | ("EOP", "camt.053") | ("REP", "camt.054") | ("STM", "camt.052")
                 );
                 if !dienst_ok {
                     return fehler_antwort(codes::INVALID_ORDER_PARAMS);
@@ -415,37 +329,20 @@ impl Bank {
                 if dienst == "STM" && self.offene_dokumente(&partner, "STM").is_empty() {
                     self.untertagesbericht(&partner);
                 }
-                let Some(dok) = self
-                    .offene_dokumente(&partner, &dienst)
-                    .first()
-                    .map(|d| (d.id, d.inhalt.clone()))
-                else {
+                let Some(dok) = self.offene_dokumente(&partner, &dienst).first().map(|d| (d.id, d.inhalt.clone())) else {
                     return fehler_antwort(codes::NO_DOWNLOAD_DATA_AVAILABLE);
                 };
                 let gepackt = packen(dok.1.as_bytes());
-                let segmente: Vec<Vec<u8>> = gepackt
-                    .chunks(self.einst.segment_groesse.max(1))
-                    .map(<[u8]>::to_vec)
-                    .collect();
+                let segmente: Vec<Vec<u8>> = gepackt.chunks(self.einst.segment_groesse.max(1)).map(<[u8]>::to_vec).collect();
                 let n = segmente.len();
                 let erstes = B64.encode(&segmente[0]);
                 let id = self.neue_tx_id();
-                self.transaktionen.insert(
-                    id.clone(),
-                    Transaktion::Download {
-                        partner,
-                        dokument: dok.0,
-                        segmente,
-                    },
-                );
+                self.transaktionen.insert(id.clone(), Transaktion::Download { partner, dokument: dok.0, segmente });
                 antwort(
                     codes::OK,
                     codes::OK,
                     &format!("<TransactionID>{id}</TransactionID><NumSegments>{n}</NumSegments>"),
-                    &format!(
-                        "<TransactionPhase>Initialisation</TransactionPhase><SegmentNumber lastSegment=\"{}\">1</SegmentNumber>",
-                        n == 1
-                    ),
+                    &format!("<TransactionPhase>Initialisation</TransactionPhase><SegmentNumber lastSegment=\"{}\">1</SegmentNumber>", n == 1),
                     &format!("<DataTransfer><OrderData>{erstes}</OrderData></DataTransfer>"),
                 )
             }
@@ -454,18 +351,11 @@ impl Bank {
     }
 
     fn transfer(&mut self, w: Node) -> String {
-        let Some(id) = text(w, "TransactionID") else {
-            return fehler_antwort(codes::INVALID_REQUEST);
-        };
-        let nummer: u32 = text(w, "SegmentNumber")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-        let letztes =
-            suche(w, "SegmentNumber").and_then(|n| n.attribute("lastSegment")) == Some("true");
+        let Some(id) = text(w, "TransactionID") else { return fehler_antwort(codes::INVALID_REQUEST) };
+        let nummer: u32 = text(w, "SegmentNumber").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let letztes = suche(w, "SegmentNumber").and_then(|n| n.attribute("lastSegment")) == Some("true");
         let statisch = format!("<TransactionID>{id}</TransactionID>");
-        let Some(tx) = self.transaktionen.get_mut(&id) else {
-            return fehler_antwort(codes::TX_UNKNOWN_TXID);
-        };
+        let Some(tx) = self.transaktionen.get_mut(&id) else { return fehler_antwort(codes::TX_UNKNOWN_TXID) };
         match tx {
             Transaktion::Download { segmente, .. } => {
                 if nummer < 1 || nummer as usize > segmente.len() {
@@ -477,18 +367,11 @@ impl Bank {
                     codes::OK,
                     codes::OK,
                     &statisch,
-                    &format!(
-                        "<TransactionPhase>Transfer</TransactionPhase><SegmentNumber lastSegment=\"{ende}\">{nummer}</SegmentNumber>"
-                    ),
+                    &format!("<TransactionPhase>Transfer</TransactionPhase><SegmentNumber lastSegment=\"{ende}\">{nummer}</SegmentNumber>"),
                     &format!("<DataTransfer><OrderData>{daten}</OrderData></DataTransfer>"),
                 )
             }
-            Transaktion::Upload {
-                segmente,
-                naechstes,
-                daten,
-                ..
-            } => {
+            Transaktion::Upload { segmente, naechstes, daten, .. } => {
                 if nummer > *segmente {
                     return fehler_antwort(codes::TX_SEGMENT_NUMBER_EXCEEDED);
                 }
@@ -496,90 +379,34 @@ impl Bank {
                     return fehler_antwort(codes::INVALID_REQUEST);
                 }
                 let Some(teil) = text(w, "OrderData").and_then(|d| B64.decode(d).ok()) else {
-                    return antwort(
-                        codes::OK,
-                        codes::INVALID_ORDER_DATA_FORMAT,
-                        &statisch,
-                        "",
-                        "",
-                    );
+                    return antwort(codes::OK, codes::INVALID_ORDER_DATA_FORMAT, &statisch, "", "");
                 };
                 daten.extend_from_slice(&teil);
                 *naechstes += 1;
                 if !letztes {
-                    return antwort(
-                        codes::OK,
-                        codes::OK,
-                        &statisch,
-                        &format!(
-                            "<TransactionPhase>Transfer</TransactionPhase><SegmentNumber>{nummer}</SegmentNumber>"
-                        ),
-                        "",
-                    );
+                    return antwort(codes::OK, codes::OK, &statisch, &format!("<TransactionPhase>Transfer</TransactionPhase><SegmentNumber>{nummer}</SegmentNumber>"), "");
                 }
-                let Some(Transaktion::Upload {
-                    partner,
-                    user,
-                    dienst,
-                    signatur,
-                    daten,
-                    ..
-                }) = self.transaktionen.remove(&id)
-                else {
+                let Some(Transaktion::Upload { partner, user, dienst, signatur, daten, .. }) = self.transaktionen.remove(&id) else {
                     return fehler_antwort(codes::INTERNAL_ERROR);
                 };
-                let veraenderlich = format!(
-                    "<TransactionPhase>Transfer</TransactionPhase><SegmentNumber lastSegment=\"true\">{nummer}</SegmentNumber>"
-                );
+                let veraenderlich = format!("<TransactionPhase>Transfer</TransactionPhase><SegmentNumber lastSegment=\"true\">{nummer}</SegmentNumber>");
                 let Some(inhalt) = entpacken(&daten) else {
-                    return antwort(
-                        codes::OK,
-                        codes::INVALID_ORDER_DATA_FORMAT,
-                        &statisch,
-                        &veraenderlich,
-                        "",
-                    );
+                    return antwort(codes::OK, codes::INVALID_ORDER_DATA_FORMAT, &statisch, &veraenderlich, "");
                 };
                 let schluessel = self.teilnehmer[&(partner.clone(), user)].signatur.clone();
                 let geprueft = schluessel.is_some_and(|k| {
-                    Signature::try_from(signatur.as_slice()).is_ok_and(|s| {
-                        VerifyingKey::<Sha256>::new(k)
-                            .verify(&fuer_unterschrift(&inhalt), &s)
-                            .is_ok()
-                    })
+                    Signature::try_from(signatur.as_slice()).is_ok_and(|s| VerifyingKey::<Sha256>::new(k).verify(&fuer_unterschrift(&inhalt), &s).is_ok())
                 });
                 if !geprueft {
-                    return antwort(
-                        codes::OK,
-                        codes::SIGNATURE_VERIFICATION_FAILED,
-                        &statisch,
-                        &veraenderlich,
-                        "",
-                    );
+                    return antwort(codes::OK, codes::SIGNATURE_VERIFICATION_FAILED, &statisch, &veraenderlich, "");
                 }
                 let Ok(xml) = String::from_utf8(inhalt) else {
-                    return antwort(
-                        codes::OK,
-                        codes::INVALID_ORDER_DATA_FORMAT,
-                        &statisch,
-                        &veraenderlich,
-                        "",
-                    );
+                    return antwort(codes::OK, codes::INVALID_ORDER_DATA_FORMAT, &statisch, &veraenderlich, "");
                 };
-                let ergebnis = if dienst == "SCT" {
-                    self.ueberweisungen_einreichen(&partner, &xml)
-                } else {
-                    self.lastschriften_einreichen(&partner, &xml)
-                };
+                let ergebnis = if dienst == "SCT" { self.ueberweisungen_einreichen(&partner, &xml) } else { self.lastschriften_einreichen(&partner, &xml) };
                 let auftrag = format!("A{:03}", self.naechste_nummer() % 1000);
                 match ergebnis {
-                    Ok(()) => antwort(
-                        codes::OK,
-                        codes::OK,
-                        &statisch,
-                        &format!("{veraenderlich}<OrderID>{auftrag}</OrderID>"),
-                        "",
-                    ),
+                    Ok(()) => antwort(codes::OK, codes::OK, &statisch, &format!("{veraenderlich}<OrderID>{auftrag}</OrderID>"), ""),
                     Err(c) => antwort(codes::OK, c, &statisch, &veraenderlich, ""),
                 }
             }
@@ -587,12 +414,9 @@ impl Bank {
     }
 
     fn quittung(&mut self, w: Node) -> String {
-        let Some(id) = text(w, "TransactionID") else {
-            return fehler_antwort(codes::INVALID_REQUEST);
-        };
+        let Some(id) = text(w, "TransactionID") else { return fehler_antwort(codes::INVALID_REQUEST) };
         let statisch = format!("<TransactionID>{id}</TransactionID>");
-        let Some(Transaktion::Download { dokument, .. }) = self.transaktionen.get(&id).cloned()
-        else {
+        let Some(Transaktion::Download { dokument, .. }) = self.transaktionen.get(&id).cloned() else {
             return fehler_antwort(codes::TX_UNKNOWN_TXID);
         };
         self.transaktionen.remove(&id);
@@ -601,21 +425,9 @@ impl Bank {
             if let Some(d) = self.dokumente.iter_mut().find(|d| d.id == dokument) {
                 d.quittiert = true;
             }
-            antwort(
-                codes::DOWNLOAD_POSTPROCESS_DONE,
-                codes::OK,
-                &statisch,
-                "<TransactionPhase>Receipt</TransactionPhase>",
-                "",
-            )
+            antwort(codes::DOWNLOAD_POSTPROCESS_DONE, codes::OK, &statisch, "<TransactionPhase>Receipt</TransactionPhase>", "")
         } else {
-            antwort(
-                codes::DOWNLOAD_POSTPROCESS_SKIPPED,
-                codes::OK,
-                &statisch,
-                "<TransactionPhase>Receipt</TransactionPhase>",
-                "",
-            )
+            antwort(codes::DOWNLOAD_POSTPROCESS_SKIPPED, codes::OK, &statisch, "<TransactionPhase>Receipt</TransactionPhase>", "")
         }
     }
 }

@@ -17,18 +17,12 @@ pub struct Uhr(Arc<Mutex<Zustand>>);
 impl Uhr {
     /// Uhr, die mit der echten Zeit läuft.
     pub fn echt() -> Self {
-        Uhr(Arc::new(Mutex::new(Zustand {
-            fest: None,
-            versatz: Duration::zero(),
-        })))
+        Uhr(Arc::new(Mutex::new(Zustand { fest: None, versatz: Duration::zero() })))
     }
 
     /// Uhr, die auf einem Zeitpunkt steht, bis sie vorgestellt wird.
     pub fn fest(zeit: DateTime<Utc>) -> Self {
-        Uhr(Arc::new(Mutex::new(Zustand {
-            fest: Some(zeit),
-            versatz: Duration::zero(),
-        })))
+        Uhr(Arc::new(Mutex::new(Zustand { fest: Some(zeit), versatz: Duration::zero() })))
     }
 
     fn sperre(&self) -> std::sync::MutexGuard<'_, Zustand> {

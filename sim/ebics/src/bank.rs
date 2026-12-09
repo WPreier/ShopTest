@@ -8,7 +8,7 @@ use crate::ebics::{Teilnehmer, Transaktion};
 use crate::iso::{self, Buchung, CamtArt, Einzelheit, Statusbericht, Verfahren};
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use serde::Serialize;
-use sim_kern::{Cent, Uhr, ZONE, iban, kalender};
+use sim_kern::{iban, kalender, Cent, Uhr, ZONE};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// Einstellungen der Bank.
@@ -88,26 +88,10 @@ pub enum Stoerung {
 
 #[derive(Debug, Clone)]
 enum Termin {
-    Ueberweisung {
-        partner: String,
-        msg_id: String,
-        block: iso::UeberweisungsBlock,
-    },
-    Lastschrift {
-        partner: String,
-        msg_id: String,
-        block: iso::LastschriftBlock,
-    },
-    Rueckgabe {
-        glaeubiger_iban: String,
-        einzelheit: Einzelheit,
-        verfahren: Verfahren,
-        grund: String,
-    },
-    Rueckueberweisung {
-        auftraggeber_iban: String,
-        einzelheit: Einzelheit,
-    },
+    Ueberweisung { partner: String, msg_id: String, block: iso::UeberweisungsBlock },
+    Lastschrift { partner: String, msg_id: String, block: iso::LastschriftBlock },
+    Rueckgabe { glaeubiger_iban: String, einzelheit: Einzelheit, verfahren: Verfahren, grund: String },
+    Rueckueberweisung { auftraggeber_iban: String, einzelheit: Einzelheit },
 }
 
 #[derive(Debug, Clone)]
@@ -157,10 +141,7 @@ pub struct Bank {
 pub fn zeitpunkt(tag: NaiveDate, uhrzeit: NaiveTime) -> DateTime<Utc> {
     ZONE.from_local_datetime(&tag.and_time(uhrzeit))
         .earliest()
-        .unwrap_or_else(|| {
-            Utc.from_utc_datetime(&tag.and_time(uhrzeit))
-                .with_timezone(&ZONE)
-        })
+        .unwrap_or_else(|| Utc.from_utc_datetime(&tag.and_time(uhrzeit)).with_timezone(&ZONE))
         .with_timezone(&Utc)
 }
 
@@ -172,8 +153,7 @@ impl Bank {
     /// Neue Bank. `schluessel_bits` = Größe der Bankschlüssel (Tests: 1024, Betrieb: 2048 oder mehr).
     pub fn neu(uhr: Uhr, einst: Einstellungen, schluessel_bits: usize) -> Self {
         let mut rng = rand::thread_rng();
-        let bank_schluessel =
-            rsa::RsaPrivateKey::new(&mut rng, schluessel_bits).expect("RSA-Schlüssel");
+        let bank_schluessel = rsa::RsaPrivateKey::new(&mut rng, schluessel_bits).expect("RSA-Schlüssel");
         let heute = uhr.heute();
         Bank {
             uhr,
@@ -206,14 +186,7 @@ impl Bank {
 
     // ------------------------------------------------------------ Stammdaten
 
-    pub fn konto_anlegen(
-        &mut self,
-        iban: &str,
-        inhaber: &str,
-        partner: Option<&str>,
-        saldo: Cent,
-        kreditrahmen: Cent,
-    ) -> Result<(), String> {
+    pub fn konto_anlegen(&mut self, iban: &str, inhaber: &str, partner: Option<&str>, saldo: Cent, kreditrahmen: Cent) -> Result<(), String> {
         let i = iban::normalisieren(iban);
         if !iban::gueltig(&i) {
             return Err(format!("IBAN ungültig: {iban}"));
@@ -236,46 +209,22 @@ impl Bank {
         Ok(())
     }
 
-    pub fn fremdkonto(
-        &mut self,
-        iban: &str,
-        name: &str,
-        geschlossen: bool,
-        deckung: Option<Cent>,
-    ) -> Result<(), String> {
+    pub fn fremdkonto(&mut self, iban: &str, name: &str, geschlossen: bool, deckung: Option<Cent>) -> Result<(), String> {
         let i = iban::normalisieren(iban);
         if !iban::gueltig(&i) {
             return Err(format!("IBAN ungültig: {iban}"));
         }
-        self.fremd.insert(
-            i.clone(),
-            Fremdkonto {
-                iban: i,
-                name: name.into(),
-                geschlossen,
-                deckung,
-            },
-        );
+        self.fremd.insert(i.clone(), Fremdkonto { iban: i, name: name.into(), geschlossen, deckung });
         Ok(())
     }
 
     // ------------------------------------------------------------ Empfängerüberprüfung (VoP)
 
     /// Empfängerüberprüfung nach dem EPC-Verfahren: MTCH, CMTC (mit Name), NMTC, NOAP.
-    pub fn empfaengerpruefung(
-        &self,
-        iban_text: &str,
-        name: &str,
-    ) -> (&'static str, Option<String>) {
+    pub fn empfaengerpruefung(&self, iban_text: &str, name: &str) -> (&'static str, Option<String>) {
         let i = iban::normalisieren(iban_text);
-        let bekannt = self
-            .konten
-            .get(&i)
-            .map(|k| k.inhaber.clone())
-            .or_else(|| self.fremd.get(&i).map(|f| f.name.clone()));
-        let Some(echt) = bekannt else {
-            return ("NOAP", None);
-        };
+        let bekannt = self.konten.get(&i).map(|k| k.inhaber.clone()).or_else(|| self.fremd.get(&i).map(|f| f.name.clone()));
+        let Some(echt) = bekannt else { return ("NOAP", None) };
         let a = name_normal(name);
         let b = name_normal(&echt);
         if a == b {
@@ -289,24 +238,9 @@ impl Bank {
 
     // ------------------------------------------------------------ Dokumente
 
-    fn dokument(
-        &mut self,
-        partner: &str,
-        dienst: &'static str,
-        nachricht: &'static str,
-        inhalt: String,
-        zeit: DateTime<Utc>,
-    ) {
+    fn dokument(&mut self, partner: &str, dienst: &'static str, nachricht: &'static str, inhalt: String, zeit: DateTime<Utc>) {
         let id = self.naechste_nummer();
-        self.dokumente.push(Dokument {
-            id,
-            partner: partner.into(),
-            dienst,
-            nachricht,
-            inhalt,
-            erstellt: zeit,
-            quittiert: false,
-        });
+        self.dokumente.push(Dokument { id, partner: partner.into(), dienst, nachricht, inhalt, erstellt: zeit, quittiert: false });
     }
 
     fn statusbericht(&mut self, partner: &str, zeit: DateTime<Utc>, mut s: Statusbericht) {
@@ -317,12 +251,8 @@ impl Bank {
     }
 
     fn avis(&mut self, iban: &str, buchung: &Buchung, zeit: DateTime<Utc>) {
-        let Some(konto) = self.konten.get(iban) else {
-            return;
-        };
-        let Some(partner) = konto.partner.clone() else {
-            return;
-        };
+        let Some(konto) = self.konten.get(iban) else { return };
+        let Some(partner) = konto.partner.clone() else { return };
         let inhaber = konto.inhaber.clone();
         let nr = self.naechste_nummer();
         let xml = iso::camt_schreiben(&iso::Camt {
@@ -341,14 +271,7 @@ impl Bank {
     }
 
     /// Bucht auf ein Konto der Bank und erzeugt die Einzelbenachrichtigung.
-    fn buchen(
-        &mut self,
-        iban: &str,
-        betrag: Cent,
-        code: (&str, &str, &str),
-        einzelheiten: Vec<Einzelheit>,
-        zeit: DateTime<Utc>,
-    ) -> Option<Buchung> {
+    fn buchen(&mut self, iban: &str, betrag: Cent, code: (&str, &str, &str), einzelheiten: Vec<Einzelheit>, zeit: DateTime<Utc>) -> Option<Buchung> {
         let referenz = self.referenz();
         let tag = tag_von(zeit);
         let konto = self.konten.get_mut(iban)?;
@@ -371,19 +294,9 @@ impl Bank {
     pub fn untertagesbericht(&mut self, partner: &str) {
         let zeit = self.uhr.jetzt();
         let heute = tag_von(zeit);
-        let konten: Vec<Konto> = self
-            .konten
-            .values()
-            .filter(|k| k.partner.as_deref() == Some(partner))
-            .cloned()
-            .collect();
+        let konten: Vec<Konto> = self.konten.values().filter(|k| k.partner.as_deref() == Some(partner)).cloned().collect();
         for k in konten {
-            let heutige: Vec<Buchung> = k
-                .buchungen
-                .iter()
-                .filter(|b| b.buchungstag == heute)
-                .cloned()
-                .collect();
+            let heutige: Vec<Buchung> = k.buchungen.iter().filter(|b| b.buchungstag == heute).cloned().collect();
             let summe: Cent = heutige.iter().map(|b| b.betrag).sum();
             let nr = self.naechste_nummer();
             let xml = iso::camt_schreiben(&iso::Camt {
@@ -416,10 +329,7 @@ impl Bank {
     }
 
     fn konto_gehoert(&self, partner: &str, iban_text: &str) -> bool {
-        self.konten
-            .get(&iban::normalisieren(iban_text))
-            .and_then(|k| k.partner.as_deref())
-            == Some(partner)
+        self.konten.get(&iban::normalisieren(iban_text)).and_then(|k| k.partner.as_deref()) == Some(partner)
     }
 
     /// Nimmt eine pain.001-Datei an. Fehler im EBICS-Sinn (Kontoberechtigung) kommen als `Err`,
@@ -431,17 +341,9 @@ impl Bank {
             Err(f) => {
                 let msg_id = roxmltree::Document::parse(xml)
                     .ok()
-                    .and_then(|d| {
-                        d.descendants()
-                            .find(|n| n.tag_name().name() == "MsgId")
-                            .and_then(|n| n.text().map(String::from))
-                    })
+                    .and_then(|d| d.descendants().find(|n| n.tag_name().name() == "MsgId").and_then(|n| n.text().map(String::from)))
                     .unwrap_or_else(|| "NOTPROVIDED".into());
-                self.statusbericht(
-                    partner,
-                    zeit,
-                    gruppe_abgelehnt(&msg_id, "pain.001", 0, f.grund),
-                );
+                self.statusbericht(partner, zeit, gruppe_abgelehnt(&msg_id, "pain.001", 0, f.grund));
                 return Ok(());
             }
         };
@@ -451,11 +353,7 @@ impl Bank {
             }
         }
         if !self.msg_ids.insert((partner.into(), datei.msg_id.clone())) {
-            self.statusbericht(
-                partner,
-                zeit,
-                gruppe_abgelehnt(&datei.msg_id, "pain.001", datei.anzahl, "DU01"),
-            );
+            self.statusbericht(partner, zeit, gruppe_abgelehnt(&datei.msg_id, "pain.001", datei.anzahl, "DU01"));
             return Ok(());
         }
         let mut bericht = Vec::new();
@@ -473,46 +371,28 @@ impl Bank {
                 } else {
                     None
                 };
-                status.push(iso::PostenStatus {
-                    end_to_end: p.end_to_end.clone(),
-                    status: if grund.is_some() { "RJCT" } else { "ACCP" },
-                    grund,
-                });
+                status.push(iso::PostenStatus { end_to_end: p.end_to_end.clone(), status: if grund.is_some() { "RJCT" } else { "ACCP" }, grund });
                 if grund.is_none() {
                     gut.push(p);
                 }
             }
             angenommen_gesamt += gut.len();
-            bericht.push(iso::BlockStatus {
-                pmt_inf_id: block.pmt_inf_id.clone(),
-                posten: status,
-            });
+            bericht.push(iso::BlockStatus { pmt_inf_id: block.pmt_inf_id.clone(), posten: status });
             if gut.is_empty() {
                 continue;
             }
             block.posten = gut;
             block.auftraggeber_iban = iban::normalisieren(&block.auftraggeber_iban);
-            let termin = Termin::Ueberweisung {
-                partner: partner.into(),
-                msg_id: datei.msg_id.clone(),
-                block: block.clone(),
-            };
+            let termin = Termin::Ueberweisung { partner: partner.into(), msg_id: datei.msg_id.clone(), block: block.clone() };
             if block.echtzeit {
                 self.plane(zeit, termin);
             } else {
                 let tag = self.ausfuehrungstag(block.ausfuehrung, zeit);
-                let wann =
-                    zeitpunkt(tag, NaiveTime::from_hms_opt(8, 0, 0).expect("Zeit")).max(zeit);
+                let wann = zeitpunkt(tag, NaiveTime::from_hms_opt(8, 0, 0).expect("Zeit")).max(zeit);
                 self.plane(wann, termin);
             }
         }
-        let gruppen_status = if angenommen_gesamt == datei.anzahl {
-            "ACCP"
-        } else if angenommen_gesamt == 0 {
-            "RJCT"
-        } else {
-            "PART"
-        };
+        let gruppen_status = if angenommen_gesamt == datei.anzahl { "ACCP" } else if angenommen_gesamt == 0 { "RJCT" } else { "PART" };
         self.statusbericht(
             partner,
             zeit,
@@ -536,11 +416,7 @@ impl Bank {
         let datei = match iso::pain008_lesen(xml) {
             Ok(d) => d,
             Err(f) => {
-                self.statusbericht(
-                    partner,
-                    zeit,
-                    gruppe_abgelehnt("NOTPROVIDED", "pain.008", 0, f.grund),
-                );
+                self.statusbericht(partner, zeit, gruppe_abgelehnt("NOTPROVIDED", "pain.008", 0, f.grund));
                 return Ok(());
             }
         };
@@ -550,11 +426,7 @@ impl Bank {
             }
         }
         if !self.msg_ids.insert((partner.into(), datei.msg_id.clone())) {
-            self.statusbericht(
-                partner,
-                zeit,
-                gruppe_abgelehnt(&datei.msg_id, "pain.008", datei.anzahl, "DU01"),
-            );
+            self.statusbericht(partner, zeit, gruppe_abgelehnt(&datei.msg_id, "pain.008", datei.anzahl, "DU01"));
             return Ok(());
         }
         // Vorlauf: Einreichung spätestens einen Geschäftstag vor Fälligkeit, vor Annahmeschluss.
@@ -579,20 +451,13 @@ impl Bank {
                 } else {
                     None
                 };
-                status.push(iso::PostenStatus {
-                    end_to_end: p.end_to_end.clone(),
-                    status: if grund.is_some() { "RJCT" } else { "ACCP" },
-                    grund,
-                });
+                status.push(iso::PostenStatus { end_to_end: p.end_to_end.clone(), status: if grund.is_some() { "RJCT" } else { "ACCP" }, grund });
                 if grund.is_none() {
                     gut.push(p);
                 }
             }
             angenommen_gesamt += gut.len();
-            bericht.push(iso::BlockStatus {
-                pmt_inf_id: block.pmt_inf_id.clone(),
-                posten: status,
-            });
+            bericht.push(iso::BlockStatus { pmt_inf_id: block.pmt_inf_id.clone(), posten: status });
             if gut.is_empty() {
                 continue;
             }
@@ -600,22 +465,9 @@ impl Bank {
             block.faelligkeit = faellig;
             block.glaeubiger_iban = iban::normalisieren(&block.glaeubiger_iban);
             let wann = zeitpunkt(faellig, NaiveTime::from_hms_opt(8, 0, 0).expect("Zeit"));
-            self.plane(
-                wann,
-                Termin::Lastschrift {
-                    partner: partner.into(),
-                    msg_id: datei.msg_id.clone(),
-                    block,
-                },
-            );
+            self.plane(wann, Termin::Lastschrift { partner: partner.into(), msg_id: datei.msg_id.clone(), block });
         }
-        let gruppen_status = if angenommen_gesamt == datei.anzahl {
-            "ACCP"
-        } else if angenommen_gesamt == 0 {
-            "RJCT"
-        } else {
-            "PART"
-        };
+        let gruppen_status = if angenommen_gesamt == datei.anzahl { "ACCP" } else if angenommen_gesamt == 0 { "RJCT" } else { "PART" };
         self.statusbericht(
             partner,
             zeit,
@@ -641,15 +493,7 @@ impl Bank {
     // ------------------------------------------------------------ Steuerung von außen (Tests)
 
     /// Eingehende Überweisung eines Kunden auf ein Konto der Bank.
-    pub fn eingang(
-        &mut self,
-        an_iban: &str,
-        betrag: Cent,
-        von_name: &str,
-        von_iban: &str,
-        zweck: &str,
-        end_to_end: &str,
-    ) -> Result<Buchung, String> {
+    pub fn eingang(&mut self, an_iban: &str, betrag: Cent, von_name: &str, von_iban: &str, zweck: &str, end_to_end: &str) -> Result<Buchung, String> {
         self.verarbeiten();
         let i = iban::normalisieren(an_iban);
         if !self.konten.contains_key(&i) {
@@ -669,8 +513,7 @@ impl Bank {
             glaeubiger_id: None,
             rueckgabe_grund: None,
         };
-        self.buchen(&i, betrag, ("PMNT", "RCDT", "ESCT"), vec![e], zeit)
-            .ok_or_else(|| "Buchung fehlgeschlagen".into())
+        self.buchen(&i, betrag, ("PMNT", "RCDT", "ESCT"), vec![e], zeit).ok_or_else(|| "Buchung fehlgeschlagen".into())
     }
 
     /// Widerspruch des Zahlers gegen eine CORE-Lastschrift (MD06, binnen 8 Wochen).
@@ -682,9 +525,7 @@ impl Bank {
             .eingezogen
             .iter()
             .position(|e| e.end_to_end == end_to_end && !e.zurueck)
-            .ok_or_else(|| {
-                "keine offene eingezogene Lastschrift mit dieser EndToEndId".to_string()
-            })?;
+            .ok_or_else(|| "keine offene eingezogene Lastschrift mit dieser EndToEndId".to_string())?;
         let e = &self.eingezogen[pos];
         if e.verfahren == Verfahren::B2b {
             return Err("B2B-Lastschriften kennen keinen Widerspruch".into());
@@ -692,12 +533,7 @@ impl Bank {
         if heute > e.buchungstag + Duration::weeks(8) {
             return Err("Frist von 8 Wochen abgelaufen".into());
         }
-        let termin = Termin::Rueckgabe {
-            glaeubiger_iban: e.glaeubiger_iban.clone(),
-            einzelheit: e.einzelheit.clone(),
-            verfahren: e.verfahren,
-            grund: "MD06".into(),
-        };
+        let termin = Termin::Rueckgabe { glaeubiger_iban: e.glaeubiger_iban.clone(), einzelheit: e.einzelheit.clone(), verfahren: e.verfahren, grund: "MD06".into() };
         self.eingezogen[pos].zurueck = true;
         self.plane(zeit, termin);
         self.verarbeiten();
@@ -712,12 +548,7 @@ impl Bank {
             let jetzt = self.uhr.jetzt();
             let abschluss_tag = kalender::naechster(self.letzter_abschluss);
             let abschluss_zeit = zeitpunkt(abschluss_tag, self.einst.tagesabschluss);
-            let naechster = self
-                .geplant
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, g)| (g.zeit, g.nr))
-                .map(|(i, g)| (i, g.zeit));
+            let naechster = self.geplant.iter().enumerate().min_by_key(|(_, g)| (g.zeit, g.nr)).map(|(i, g)| (i, g.zeit));
             match naechster {
                 Some((i, z)) if z <= jetzt && z <= abschluss_zeit => {
                     let g = self.geplant.swap_remove(i);
@@ -734,77 +565,31 @@ impl Bank {
 
     fn ausfuehren(&mut self, zeit: DateTime<Utc>, termin: Termin) {
         match termin {
-            Termin::Ueberweisung {
-                partner,
-                msg_id,
-                block,
-            } => self.ueberweisung_ausfuehren(zeit, &partner, &msg_id, block),
-            Termin::Lastschrift {
-                partner,
-                msg_id,
-                block,
-            } => self.lastschrift_einziehen(zeit, &partner, &msg_id, block),
-            Termin::Rueckgabe {
-                glaeubiger_iban,
-                mut einzelheit,
-                verfahren,
-                grund,
-            } => {
+            Termin::Ueberweisung { partner, msg_id, block } => self.ueberweisung_ausfuehren(zeit, &partner, &msg_id, block),
+            Termin::Lastschrift { partner, msg_id, block } => self.lastschrift_einziehen(zeit, &partner, &msg_id, block),
+            Termin::Rueckgabe { glaeubiger_iban, mut einzelheit, verfahren, grund } => {
                 let betrag = einzelheit.betrag;
                 einzelheit.rueckgabe_grund = Some(grund);
-                let unterfamilie = if verfahren == Verfahren::B2b {
-                    "UBDD"
-                } else {
-                    "UPDD"
-                };
-                self.buchen(
-                    &glaeubiger_iban,
-                    -betrag,
-                    ("PMNT", "IDDT", unterfamilie),
-                    vec![einzelheit.clone()],
-                    zeit,
-                );
+                let unterfamilie = if verfahren == Verfahren::B2b { "UBDD" } else { "UPDD" };
+                self.buchen(&glaeubiger_iban, -betrag, ("PMNT", "IDDT", unterfamilie), vec![einzelheit.clone()], zeit);
                 if self.einst.ruecklastschrift_gebuehr > 0 {
                     let mut g = einzelheit;
                     g.betrag = self.einst.ruecklastschrift_gebuehr;
                     g.zweck = "Spesen Rücklastschrift".into();
-                    self.buchen(
-                        &glaeubiger_iban,
-                        -self.einst.ruecklastschrift_gebuehr,
-                        ("ACMT", "MDOP", "CHRG"),
-                        vec![g],
-                        zeit,
-                    );
+                    self.buchen(&glaeubiger_iban, -self.einst.ruecklastschrift_gebuehr, ("ACMT", "MDOP", "CHRG"), vec![g], zeit);
                 }
             }
-            Termin::Rueckueberweisung {
-                auftraggeber_iban,
-                mut einzelheit,
-            } => {
+            Termin::Rueckueberweisung { auftraggeber_iban, mut einzelheit } => {
                 einzelheit.rueckgabe_grund = Some("AC04".into());
                 let betrag = einzelheit.betrag;
-                self.buchen(
-                    &auftraggeber_iban,
-                    betrag,
-                    ("PMNT", "ICDT", "RRTN"),
-                    vec![einzelheit],
-                    zeit,
-                );
+                self.buchen(&auftraggeber_iban, betrag, ("PMNT", "ICDT", "RRTN"), vec![einzelheit], zeit);
             }
         }
     }
 
-    fn ueberweisung_ausfuehren(
-        &mut self,
-        zeit: DateTime<Utc>,
-        partner: &str,
-        msg_id: &str,
-        block: iso::UeberweisungsBlock,
-    ) {
+    fn ueberweisung_ausfuehren(&mut self, zeit: DateTime<Utc>, partner: &str, msg_id: &str, block: iso::UeberweisungsBlock) {
         let von = block.auftraggeber_iban.clone();
-        let Some(konto) = self.konten.get(&von) else {
-            return;
-        };
+        let Some(konto) = self.konten.get(&von) else { return };
         let verfuegbar = konto.saldo + konto.kreditrahmen;
         let summe: Cent = block.posten.iter().map(|p| p.betrag.unwrap_or(0)).sum();
         // Deckung: Sammelbuchung ganz oder gar nicht; Einzelbuchungen der Reihe nach.
@@ -829,14 +614,7 @@ impl Bank {
             }
         }
         if !abgelehnt.is_empty() {
-            let posten = abgelehnt
-                .iter()
-                .map(|p| iso::PostenStatus {
-                    end_to_end: p.end_to_end.clone(),
-                    status: "RJCT",
-                    grund: Some("AM04"),
-                })
-                .collect();
+            let posten = abgelehnt.iter().map(|p| iso::PostenStatus { end_to_end: p.end_to_end.clone(), status: "RJCT", grund: Some("AM04") }).collect();
             self.statusbericht(
                 partner,
                 zeit,
@@ -846,16 +624,9 @@ impl Bank {
                     orig_msg_id: msg_id.into(),
                     orig_msg_name: "pain.001".into(),
                     orig_anzahl: block.posten.len(),
-                    gruppen_status: if ausfuehren.is_empty() {
-                        "RJCT"
-                    } else {
-                        "PART"
-                    },
+                    gruppen_status: if ausfuehren.is_empty() { "RJCT" } else { "PART" },
                     gruppen_grund: None,
-                    bloecke: vec![iso::BlockStatus {
-                        pmt_inf_id: block.pmt_inf_id.clone(),
-                        posten,
-                    }],
+                    bloecke: vec![iso::BlockStatus { pmt_inf_id: block.pmt_inf_id.clone(), posten }],
                 },
             );
         }
@@ -878,22 +649,10 @@ impl Bank {
         let unterfamilie = "ESCT";
         if block.sammelbuchung {
             let s: Cent = einzel.iter().map(|e| e.betrag).sum();
-            self.buchen(
-                &von,
-                -s,
-                ("PMNT", "ICDT", unterfamilie),
-                einzel.clone(),
-                zeit,
-            );
+            self.buchen(&von, -s, ("PMNT", "ICDT", unterfamilie), einzel.clone(), zeit);
         } else {
             for e in &einzel {
-                self.buchen(
-                    &von,
-                    -e.betrag,
-                    ("PMNT", "ICDT", unterfamilie),
-                    vec![e.clone()],
-                    zeit,
-                );
+                self.buchen(&von, -e.betrag, ("PMNT", "ICDT", unterfamilie), vec![e.clone()], zeit);
             }
         }
         // Empfängerseite
@@ -901,58 +660,25 @@ impl Bank {
         let rueck_zeit = zeitpunkt(rueck_tag, NaiveTime::from_hms_opt(10, 0, 0).expect("Zeit"));
         for e in einzel {
             let ziel = e.gegen_iban.clone();
-            let geschlossen = self
-                .konten
-                .get(&ziel)
-                .map(|k| k.geschlossen)
-                .or_else(|| self.fremd.get(&ziel).map(|f| f.geschlossen))
-                .unwrap_or(false);
+            let geschlossen = self.konten.get(&ziel).map(|k| k.geschlossen).or_else(|| self.fremd.get(&ziel).map(|f| f.geschlossen)).unwrap_or(false);
             if geschlossen {
-                self.plane(
-                    rueck_zeit,
-                    Termin::Rueckueberweisung {
-                        auftraggeber_iban: von.clone(),
-                        einzelheit: e,
-                    },
-                );
+                self.plane(rueck_zeit, Termin::Rueckueberweisung { auftraggeber_iban: von.clone(), einzelheit: e });
             } else if self.konten.contains_key(&ziel) {
-                let inhaber = self
-                    .konten
-                    .get(&von)
-                    .map(|k| k.inhaber.clone())
-                    .unwrap_or_default();
-                let g = Einzelheit {
-                    gegen_name: inhaber,
-                    gegen_iban: von.clone(),
-                    ..e.clone()
-                };
+                let inhaber = self.konten.get(&von).map(|k| k.inhaber.clone()).unwrap_or_default();
+                let g = Einzelheit { gegen_name: inhaber, gegen_iban: von.clone(), ..e.clone() };
                 self.buchen(&ziel, e.betrag, ("PMNT", "RCDT", "ESCT"), vec![g], zeit);
             }
         }
     }
 
-    fn lastschrift_einziehen(
-        &mut self,
-        zeit: DateTime<Utc>,
-        partner: &str,
-        msg_id: &str,
-        block: iso::LastschriftBlock,
-    ) {
+    fn lastschrift_einziehen(&mut self, zeit: DateTime<Utc>, partner: &str, msg_id: &str, block: iso::LastschriftBlock) {
         let tag = tag_von(zeit);
         let mut eingezogen = Vec::new();
         let mut abgelehnt = Vec::new();
         for p in &block.posten {
             let zahler = iban::normalisieren(&p.zahler_iban);
-            if block.verfahren == Verfahren::B2b
-                && !self
-                    .b2b_mandate
-                    .contains(&(zahler.clone(), p.mandat.clone()))
-            {
-                abgelehnt.push(iso::PostenStatus {
-                    end_to_end: p.end_to_end.clone(),
-                    status: "RJCT",
-                    grund: Some("MD01"),
-                });
+            if block.verfahren == Verfahren::B2b && !self.b2b_mandate.contains(&(zahler.clone(), p.mandat.clone())) {
+                abgelehnt.push(iso::PostenStatus { end_to_end: p.end_to_end.clone(), status: "RJCT", grund: Some("MD01") });
                 continue;
             }
             eingezogen.push(p.clone());
@@ -967,16 +693,9 @@ impl Bank {
                     orig_msg_id: msg_id.into(),
                     orig_msg_name: "pain.008".into(),
                     orig_anzahl: block.posten.len(),
-                    gruppen_status: if eingezogen.is_empty() {
-                        "RJCT"
-                    } else {
-                        "PART"
-                    },
+                    gruppen_status: if eingezogen.is_empty() { "RJCT" } else { "PART" },
                     gruppen_grund: None,
-                    bloecke: vec![iso::BlockStatus {
-                        pmt_inf_id: block.pmt_inf_id.clone(),
-                        posten: abgelehnt,
-                    }],
+                    bloecke: vec![iso::BlockStatus { pmt_inf_id: block.pmt_inf_id.clone(), posten: abgelehnt }],
                 },
             );
         }
@@ -996,29 +715,13 @@ impl Bank {
                 rueckgabe_grund: None,
             })
             .collect();
-        let unterfamilie = if block.verfahren == Verfahren::B2b {
-            "BBDD"
-        } else {
-            "ESDD"
-        };
+        let unterfamilie = if block.verfahren == Verfahren::B2b { "BBDD" } else { "ESDD" };
         if block.sammelbuchung {
             let s: Cent = einzel.iter().map(|e| e.betrag).sum();
-            self.buchen(
-                &block.glaeubiger_iban,
-                s,
-                ("PMNT", "IDDT", unterfamilie),
-                einzel.clone(),
-                zeit,
-            );
+            self.buchen(&block.glaeubiger_iban, s, ("PMNT", "IDDT", unterfamilie), einzel.clone(), zeit);
         } else {
             for e in &einzel {
-                self.buchen(
-                    &block.glaeubiger_iban,
-                    e.betrag,
-                    ("PMNT", "IDDT", unterfamilie),
-                    vec![e.clone()],
-                    zeit,
-                );
+                self.buchen(&block.glaeubiger_iban, e.betrag, ("PMNT", "IDDT", unterfamilie), vec![e.clone()], zeit);
             }
         }
         for e in einzel {
@@ -1041,37 +744,15 @@ impl Bank {
                 }
             }
             if self.konten.contains_key(&zahler) && grund.is_none() {
-                let gl = self
-                    .konten
-                    .get(&block.glaeubiger_iban)
-                    .map(|k| k.inhaber.clone())
-                    .unwrap_or_default();
-                let z = Einzelheit {
-                    gegen_name: gl,
-                    gegen_iban: block.glaeubiger_iban.clone(),
-                    ..e.clone()
-                };
-                self.buchen(
-                    &zahler,
-                    -e.betrag,
-                    ("PMNT", "RDDT", unterfamilie),
-                    vec![z],
-                    zeit,
-                );
+                let gl = self.konten.get(&block.glaeubiger_iban).map(|k| k.inhaber.clone()).unwrap_or_default();
+                let z = Einzelheit { gegen_name: gl, gegen_iban: block.glaeubiger_iban.clone(), ..e.clone() };
+                self.buchen(&zahler, -e.betrag, ("PMNT", "RDDT", unterfamilie), vec![z], zeit);
             }
             let zurueck = grund.is_some();
             if let Some((g, tage)) = grund {
                 let rt = kalender::plus_geschaeftstage(tag, tage.max(1));
                 let rz = zeitpunkt(rt, NaiveTime::from_hms_opt(10, 0, 0).expect("Zeit"));
-                self.plane(
-                    rz,
-                    Termin::Rueckgabe {
-                        glaeubiger_iban: block.glaeubiger_iban.clone(),
-                        einzelheit: e.clone(),
-                        verfahren: block.verfahren,
-                        grund: g,
-                    },
-                );
+                self.plane(rz, Termin::Rueckgabe { glaeubiger_iban: block.glaeubiger_iban.clone(), einzelheit: e.clone(), verfahren: block.verfahren, grund: g });
             }
             self.eingezogen.push(Eingezogen {
                 end_to_end: e.end_to_end.clone(),
@@ -1087,22 +768,12 @@ impl Bank {
     }
 
     fn tagesabschluss(&mut self, tag: NaiveDate, zeit: DateTime<Utc>) {
-        let ibans: Vec<String> = self
-            .konten
-            .values()
-            .filter(|k| k.partner.is_some())
-            .map(|k| k.iban.clone())
-            .collect();
+        let ibans: Vec<String> = self.konten.values().filter(|k| k.partner.is_some()).map(|k| k.iban.clone()).collect();
         for i in ibans {
             let (partner, inhaber, buchungen, anfang, schluss, nr) = {
                 let k = self.konten.get_mut(&i).expect("Konto");
                 let seit = k.letzter_auszug;
-                let neue: Vec<Buchung> = k
-                    .buchungen
-                    .iter()
-                    .filter(|b| b.buchungstag <= tag && seit.is_none_or(|s| b.buchungstag > s))
-                    .cloned()
-                    .collect();
+                let neue: Vec<Buchung> = k.buchungen.iter().filter(|b| b.buchungstag <= tag && seit.is_none_or(|s| b.buchungstag > s)).cloned().collect();
                 if neue.is_empty() {
                     continue;
                 }
@@ -1112,14 +783,7 @@ impl Bank {
                 k.auszug_nr += 1;
                 k.saldo_letzter_auszug = schluss;
                 k.letzter_auszug = Some(tag);
-                (
-                    k.partner.clone().expect("Partner"),
-                    k.inhaber.clone(),
-                    neue,
-                    anfang,
-                    schluss,
-                    k.auszug_nr,
-                )
+                (k.partner.clone().expect("Partner"), k.inhaber.clone(), neue, anfang, schluss, k.auszug_nr)
             };
             let id = self.naechste_nummer();
             let xml = iso::camt_schreiben(&iso::Camt {
@@ -1140,10 +804,7 @@ impl Bank {
 
     /// Nicht quittierte Dokumente eines Dienstes, älteste zuerst.
     pub fn offene_dokumente(&self, partner: &str, dienst: &str) -> Vec<&Dokument> {
-        self.dokumente
-            .iter()
-            .filter(|d| d.partner == partner && d.dienst == dienst && !d.quittiert)
-            .collect()
+        self.dokumente.iter().filter(|d| d.partner == partner && d.dienst == dienst && !d.quittiert).collect()
     }
 }
 
@@ -1163,34 +824,9 @@ fn gruppe_abgelehnt(msg_id: &str, name: &str, anzahl: usize, grund: &'static str
 /// Name für den Vergleich: Kleinbuchstaben, ohne Satzzeichen und Rechtsformen.
 fn name_normal(n: &str) -> String {
     let klein = n.to_lowercase();
-    let ohne: String = klein
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c.is_whitespace() {
-                c
-            } else {
-                ' '
-            }
-        })
-        .collect();
+    let ohne: String = klein.chars().map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' }).collect();
     ohne.split_whitespace()
-        .filter(|w| {
-            !matches!(
-                *w,
-                "gmbh"
-                    | "ag"
-                    | "kg"
-                    | "og"
-                    | "eu"
-                    | "e"
-                    | "u"
-                    | "co"
-                    | "mbh"
-                    | "ing"
-                    | "dr"
-                    | "mag"
-            )
-        })
+        .filter(|w| !matches!(*w, "gmbh" | "ag" | "kg" | "og" | "eu" | "e" | "u" | "co" | "mbh" | "ing" | "dr" | "mag"))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -1204,9 +840,7 @@ fn abstand(a: &str, b: &str) -> usize {
         let mut jetzt = vec![i; b.len() + 1];
         for j in 1..=b.len() {
             let kosten = usize::from(a[i - 1] != b[j - 1]);
-            jetzt[j] = (vorher[j] + 1)
-                .min(jetzt[j - 1] + 1)
-                .min(vorher[j - 1] + kosten);
+            jetzt[j] = (vorher[j] + 1).min(jetzt[j - 1] + 1).min(vorher[j - 1] + kosten);
         }
         vorher = jetzt;
     }

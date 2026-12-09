@@ -17,17 +17,11 @@ pub struct Zeit(Arc<Mutex<Zustand>>);
 
 impl Zeit {
     pub fn echt() -> Self {
-        Zeit(Arc::new(Mutex::new(Zustand {
-            fest: None,
-            versatz: SignedDuration::ZERO,
-        })))
+        Zeit(Arc::new(Mutex::new(Zustand { fest: None, versatz: SignedDuration::ZERO })))
     }
 
     pub fn fest(t: Timestamp) -> Self {
-        Zeit(Arc::new(Mutex::new(Zustand {
-            fest: Some(t),
-            versatz: SignedDuration::ZERO,
-        })))
+        Zeit(Arc::new(Mutex::new(Zustand { fest: Some(t), versatz: SignedDuration::ZERO })))
     }
 
     /// Aus der Umgebungsvariablen `name` (RFC 3339), sonst echte Zeit.
@@ -44,19 +38,14 @@ impl Zeit {
 
     pub fn jetzt(&self) -> Timestamp {
         let z = self.sperre();
-        z.fest
-            .unwrap_or_else(Timestamp::now)
-            .checked_add(z.versatz)
-            .unwrap_or(Timestamp::MAX)
+        z.fest.unwrap_or_else(Timestamp::now).checked_add(z.versatz).unwrap_or(Timestamp::MAX)
     }
 
     /// Stellt die Uhr um `sekunden` vor; negative Werte werden ignoriert.
     pub fn vorstellen(&self, sekunden: i64) {
         if sekunden > 0 {
             let mut z = self.sperre();
-            z.versatz = z
-                .versatz
-                .saturating_add(SignedDuration::from_secs(sekunden));
+            z.versatz = z.versatz.saturating_add(SignedDuration::from_secs(sekunden));
         }
     }
 

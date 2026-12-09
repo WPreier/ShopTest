@@ -30,11 +30,7 @@ pub fn betrag_lesen(text: &str) -> Option<Cent> {
         Some((g, b)) => (g, b),
         None => (t, ""),
     };
-    if ganz.is_empty()
-        || !ganz.bytes().all(|b| b.is_ascii_digit())
-        || bruch.len() > 2
-        || !bruch.bytes().all(|b| b.is_ascii_digit())
-    {
+    if ganz.is_empty() || !ganz.bytes().all(|b| b.is_ascii_digit()) || bruch.len() > 2 || !bruch.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let g: i64 = ganz.parse().ok()?;

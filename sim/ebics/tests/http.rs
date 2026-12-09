@@ -13,31 +13,13 @@ use tower::ServiceExt;
 
 const PPC: &str = "AT611904300234573201";
 
-async fn senden(
-    app: &axum::Router,
-    methode: &str,
-    pfad: &str,
-    koerper: String,
-    json_art: bool,
-    token: Option<&str>,
-) -> (StatusCode, String) {
+async fn senden(app: &axum::Router, methode: &str, pfad: &str, koerper: String, json_art: bool, token: Option<&str>) -> (StatusCode, String) {
     let mut r = Request::builder().method(methode).uri(pfad);
-    r = r.header(
-        "content-type",
-        if json_art {
-            "application/json"
-        } else {
-            "text/xml"
-        },
-    );
+    r = r.header("content-type", if json_art { "application/json" } else { "text/xml" });
     if let Some(t) = token {
         r = r.header("x-steuer-token", t);
     }
-    let antwort = app
-        .clone()
-        .oneshot(r.body(Body::from(koerper)).unwrap())
-        .await
-        .unwrap();
+    let antwort = app.clone().oneshot(r.body(Body::from(koerper)).unwrap()).await.unwrap();
     let status = antwort.status();
     let bytes = antwort.into_body().collect().await.unwrap().to_bytes();
     (status, String::from_utf8_lossy(&bytes).into_owned())
@@ -60,10 +42,7 @@ fn pain001(msg_id: &str) -> String {
 
 #[tokio::test]
 async fn sim_10_zeitueberschreitung_beim_hochladen() {
-    let start = zeitpunkt(
-        NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(),
-        NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
-    );
+    let start = zeitpunkt(NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(), NaiveTime::from_hms_opt(9, 0, 0).unwrap());
     let bank = Bank::neu(Uhr::fest(start), Einstellungen::default(), 1024);
     let app = router(Zustand::neu(bank, Some("geheim".into())));
 
@@ -71,79 +50,18 @@ async fn sim_10_zeitueberschreitung_beim_hochladen() {
     let (s, _) = senden(&app, "POST", "/steuer/konto", "{}".into(), true, None).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
 
-    assert_eq!(
-        steuer(
-            &app,
-            "/steuer/teilnehmer",
-            json!({"partner":"PPC","user":"WOLF","name":"W"})
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        steuer(
-            &app,
-            "/steuer/konto",
-            json!({"iban":PPC,"inhaber":"PPC","partner":"PPC","saldo_cent":100000})
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        steuer(
-            &app,
-            "/steuer/fremdkonto",
-            json!({"iban":"DE89370400440532013000","name":"Muster GmbH"})
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
+    assert_eq!(steuer(&app, "/steuer/teilnehmer", json!({"partner":"PPC","user":"WOLF","name":"W"})).await.0, StatusCode::OK);
+    assert_eq!(steuer(&app, "/steuer/konto", json!({"iban":PPC,"inhaber":"PPC","partner":"PPC","saldo_cent":100000})).await.0, StatusCode::OK);
+    assert_eq!(steuer(&app, "/steuer/fremdkonto", json!({"iban":"DE89370400440532013000","name":"Muster GmbH"})).await.0, StatusCode::OK);
     let mut kunde = Kunde::neu("PPCSIM", "PPC", "WOLF", 1024);
     // Freischalten vor INI/HIA geht nicht
-    assert_eq!(
-        steuer(
-            &app,
-            "/steuer/teilnehmer/freischalten",
-            json!({"partner":"PPC","user":"WOLF"})
-        )
-        .await
-        .0,
-        StatusCode::CONFLICT
-    );
-    assert!(
-        Antwort::lesen(&ebics(&app, kunde.ini()).await.1)
-            .unwrap()
-            .ok()
-    );
-    assert!(
-        Antwort::lesen(&ebics(&app, kunde.hia()).await.1)
-            .unwrap()
-            .ok()
-    );
-    assert_eq!(
-        steuer(
-            &app,
-            "/steuer/teilnehmer/freischalten",
-            json!({"partner":"PPC","user":"WOLF"})
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
+    assert_eq!(steuer(&app, "/steuer/teilnehmer/freischalten", json!({"partner":"PPC","user":"WOLF"})).await.0, StatusCode::CONFLICT);
+    assert!(Antwort::lesen(&ebics(&app, kunde.ini()).await.1).unwrap().ok());
+    assert!(Antwort::lesen(&ebics(&app, kunde.hia()).await.1).unwrap().ok());
+    assert_eq!(steuer(&app, "/steuer/teilnehmer/freischalten", json!({"partner":"PPC","user":"WOLF"})).await.0, StatusCode::OK);
 
     // Empfängerüberprüfung
-    let (_, v) = senden(
-        &app,
-        "POST",
-        "/vop/v1/payee-verifications",
-        json!({"iban":"DE89370400440532013000","name":"Muster GmbH"}).to_string(),
-        true,
-        None,
-    )
-    .await;
+    let (_, v) = senden(&app, "POST", "/vop/v1/payee-verifications", json!({"iban":"DE89370400440532013000","name":"Muster GmbH"}).to_string(), true, None).await;
     assert_eq!(serde_json::from_str::<Value>(&v).unwrap()["result"], "MTCH");
 
     // Upload: die Antwort auf das letzte Segment geht verloren
@@ -151,12 +69,7 @@ async fn sim_10_zeitueberschreitung_beim_hochladen() {
     let (init, segmente) = kunde.btu("SCT", "pain.001", xml.as_bytes(), None);
     let a = Antwort::lesen(&ebics(&app, init).await.1).unwrap();
     let tx = a.transaktion.unwrap();
-    steuer(
-        &app,
-        "/steuer/stoerung",
-        json!({"art":"zeitueberschreitung"}),
-    )
-    .await;
+    steuer(&app, "/steuer/stoerung", json!({"art":"zeitueberschreitung"})).await;
     let (s, _) = ebics(&app, kunde.segment(&tx, 1, true, &segmente[0])).await;
     assert_eq!(s, StatusCode::GATEWAY_TIMEOUT);
 
@@ -170,54 +83,21 @@ async fn sim_10_zeitueberschreitung_beim_hochladen() {
         }
         let tx = a.transaktion.clone().unwrap();
         use base64::Engine;
-        let roh = base64::engine::general_purpose::STANDARD
-            .decode(a.daten.unwrap())
-            .unwrap();
+        let roh = base64::engine::general_purpose::STANDARD.decode(a.daten.unwrap()).unwrap();
         psr.push(String::from_utf8(ebics_sim::ebics::entpacken(&roh).unwrap()).unwrap());
-        assert_eq!(
-            Antwort::lesen(&ebics(&app, kunde.quittung(&tx, true)).await.1)
-                .unwrap()
-                .technisch,
-            "011000"
-        );
+        assert_eq!(Antwort::lesen(&ebics(&app, kunde.quittung(&tx, true)).await.1).unwrap().technisch, "011000");
     }
-    assert_eq!(
-        psr.len(),
-        1,
-        "Auftrag wurde trotz verlorener Antwort genau einmal verarbeitet"
-    );
-    assert!(
-        psr[0].contains("<OrgnlMsgId>M-SIM10</OrgnlMsgId>")
-            && psr[0].contains("<GrpSts>ACCP</GrpSts>")
-    );
+    assert_eq!(psr.len(), 1, "Auftrag wurde trotz verlorener Antwort genau einmal verarbeitet");
+    assert!(psr[0].contains("<OrgnlMsgId>M-SIM10</OrgnlMsgId>") && psr[0].contains("<GrpSts>ACCP</GrpSts>"));
 
     // Wird doch erneut eingereicht, erkennt die Bank die Dublette
     let (init, segmente) = kunde.btu("SCT", "pain.001", xml.as_bytes(), None);
-    let tx = Antwort::lesen(&ebics(&app, init).await.1)
-        .unwrap()
-        .transaktion
-        .unwrap();
-    assert!(
-        Antwort::lesen(
-            &ebics(&app, kunde.segment(&tx, 1, true, &segmente[0]))
-                .await
-                .1
-        )
-        .unwrap()
-        .ok()
-    );
+    let tx = Antwort::lesen(&ebics(&app, init).await.1).unwrap().transaktion.unwrap();
+    assert!(Antwort::lesen(&ebics(&app, kunde.segment(&tx, 1, true, &segmente[0])).await.1).unwrap().ok());
 
     // Uhr vorstellen, Konto prüfen: genau eine Belastung
     steuer(&app, "/steuer/uhr", json!({"vorstellen_sekunden": 3600})).await;
-    let (_, k) = senden(
-        &app,
-        "GET",
-        &format!("/steuer/konto/{PPC}"),
-        String::new(),
-        true,
-        Some("geheim"),
-    )
-    .await;
+    let (_, k) = senden(&app, "GET", &format!("/steuer/konto/{PPC}"), String::new(), true, Some("geheim")).await;
     let k: Value = serde_json::from_str(&k).unwrap();
     assert_eq!(k["saldo"], 100000 - 1500);
 
@@ -227,36 +107,17 @@ async fn sim_10_zeitueberschreitung_beim_hochladen() {
     assert!(t.contains("061099"));
     steuer(&app, "/steuer/stoerung", json!({"art":"defektes_xml"})).await;
     let (_, t) = ebics(&app, kunde.hev()).await;
-    assert!(
-        Antwort::lesen(&t).is_err(),
-        "abgeschnittene Antwort ist kein XML"
-    );
+    assert!(Antwort::lesen(&t).is_err(), "abgeschnittene Antwort ist kein XML");
 }
 
 #[tokio::test]
 async fn eingang_und_widerspruch_ueber_steuer_api() {
-    let start = zeitpunkt(
-        NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(),
-        NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
-    );
-    let app = router(Zustand::neu(
-        Bank::neu(Uhr::fest(start), Einstellungen::default(), 1024),
-        None,
-    ));
-    steuer(
-        &app,
-        "/steuer/konto",
-        json!({"iban":PPC,"inhaber":"PPC","partner":"PPC"}),
-    )
-    .await;
+    let start = zeitpunkt(NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(), NaiveTime::from_hms_opt(9, 0, 0).unwrap());
+    let app = router(Zustand::neu(Bank::neu(Uhr::fest(start), Einstellungen::default(), 1024), None));
+    steuer(&app, "/steuer/konto", json!({"iban":PPC,"inhaber":"PPC","partner":"PPC"})).await;
     let (s, v) = steuer(&app, "/steuer/eingang", json!({"an_iban":PPC,"betrag_cent":4200,"von_name":"Kunde","von_iban":"DE89370400440532013000","zweck":"RE-1"})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    let (s, _) = steuer(
-        &app,
-        "/steuer/widerspruch",
-        json!({"end_to_end":"GIBT-ES-NICHT"}),
-    )
-    .await;
+    let (s, _) = steuer(&app, "/steuer/widerspruch", json!({"end_to_end":"GIBT-ES-NICHT"})).await;
     assert_eq!(s, StatusCode::CONFLICT);
     let (_, d) = senden(&app, "GET", "/steuer/dokumente", String::new(), true, None).await;
     assert!(d.contains("camt.054"));
