@@ -4,11 +4,13 @@
 //! * [`kalender`]: TARGET-Geschäftstage und österreichische Bankfeiertage.
 //! * [`iban`]: Prüfung von IBANs nach ISO 13616 (Modulo 97).
 //! * [`xml`]: Maskieren von Text für erzeugte XML-Nachrichten.
+//! * [`zeit`]: simulierte Uhr mit `jiff` für die neuen Simulatoren (Zeitstempel, WORM, Signierdienst).
 
 pub mod iban;
 pub mod kalender;
 pub mod uhr;
 pub mod xml;
+pub mod zeit;
 
 pub use uhr::Uhr;
 

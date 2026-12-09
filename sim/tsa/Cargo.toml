@@ -1,0 +1,32 @@
+[package]
+name = "tsa-sim"
+description = "Virtueller Zeitstempeldienst (RFC 3161) als Gegenstelle für den qualifizierten eIDAS-Zeitstempel des Tagessiegels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sim-kern.workspace = true
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+jiff.workspace = true
+p256.workspace = true
+cms.workspace = true
+der.workspace = true
+x509-cert.workspace = true
+x509-tsp.workspace = true
+cmpv2.workspace = true
+const-oid.workspace = true
+sha2.workspace = true
+rand.workspace = true
+base64.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+http-body-util.workspace = true
+
+[lints]
+workspace = true

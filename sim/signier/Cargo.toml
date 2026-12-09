@@ -1,0 +1,27 @@
+[package]
+name = "signier-sim"
+description = "Virtueller Signierdienst (Signier-VM): Protokoll v1 mit HMAC je Client, Journal-Siegel mit Ed25519 und ML-DSA-65 (RustCrypto)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sim-kern.workspace = true
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+jiff.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+hex.workspace = true
+rand.workspace = true
+ed25519-dalek.workspace = true
+ml-dsa.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+http-body-util.workspace = true
+
+[lints]
+workspace = true
