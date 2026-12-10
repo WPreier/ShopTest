@@ -3,7 +3,7 @@ resolver = "2"
 members = ["sim/kern", "sim/ebics", "sim/paket", "sim/tsa", "sim/worm", "sim/signier"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/WPreier/ShopTest"

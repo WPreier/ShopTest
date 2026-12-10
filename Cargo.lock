@@ -390,7 +390,7 @@ dependencies = [
 
 [[package]]
 name = "ebics-sim"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "base64",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "paket-sim"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "base64",
@@ -1404,7 +1404,7 @@ dependencies = [
 
 [[package]]
 name = "signier-sim"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "ed25519-dalek",
@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "sim-kern"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1631,7 +1631,7 @@ dependencies = [
 
 [[package]]
 name = "tsa-sim"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "base64",
@@ -1792,7 +1792,7 @@ dependencies = [
 
 [[package]]
 name = "worm-sim"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "base64",
