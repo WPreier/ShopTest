@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "sim-kern"
 description = "Gemeinsame Bausteine der PPC-Simulatoren: simulierte Uhr, TARGET-Kalender, IBAN-Prüfung"
 version.workspace = true
@@ -6,8 +7,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-chrono.workspace = true
-chrono-tz.workspace = true
 serde.workspace = true
 jiff.workspace = true
 

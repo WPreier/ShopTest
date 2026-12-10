@@ -1,0 +1,9 @@
+# Bewertungen von Sicherheitsmeldungen (wie VEX, CRA Anhang I Teil II).
+# Je Meldung: id, status (betroffen | nicht_betroffen | behoben | in_arbeit), begruendung, optional frist (JJJJ-MM-TT).
+# Der Sicherheitsbericht (ci/sicherheitsbericht.sh) übernimmt diese Angaben.
+#
+# Beispiel:
+# [[bewertung]]
+# id = "RUSTSEC-2026-0000"
+# status = "nicht_betroffen"
+# begruendung = "Funktion X wird nicht aufgerufen (geprüft in crates/…)."

@@ -6,11 +6,11 @@ use crate::ebics::{NS, entpacken, fuer_unterschrift, packen};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use roxmltree::Document;
-use rsa::pss::BlindedSigningKey;
-use rsa::signature::{RandomizedSigner, SignatureEncoding};
+use rsa::pss::SigningKey;
+use rsa::signature::{SignatureEncoding, Signer};
 use rsa::traits::PublicKeyParts;
-use rsa::RsaPrivateKey;
-use sha2::Sha256;
+use rsa::PrivateKey as RsaPrivateKey;
+use rsa::sha2::Sha256;
 use sim_kern::xml::text as x;
 
 /// Gelesene Antwort der Bank.
@@ -64,14 +64,14 @@ fn rsa_xml(k: &RsaPrivateKey) -> String {
     let p = k.to_public_key();
     format!(
         "<PubKeyValue><ds:RSAKeyValue xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:Modulus>{}</ds:Modulus><ds:Exponent>{}</ds:Exponent></ds:RSAKeyValue></PubKeyValue>",
-        B64.encode(p.n().to_bytes_be()),
-        B64.encode(p.e().to_bytes_be())
+        B64.encode(p.n_bytes()),
+        B64.encode(p.e_bytes())
     )
 }
 
 impl Kunde {
     pub fn neu(host: &str, partner: &str, user: &str, bits: usize) -> Self {
-        let schluessel = RsaPrivateKey::new(&mut rand::thread_rng(), bits).expect("RSA-Schlüssel");
+        let schluessel = RsaPrivateKey::new(&mut getrandom::SysRng, bits).expect("RSA-Schlüssel");
         Kunde { host: host.into(), partner: partner.into(), user: user.into(), schluessel, zaehler: 0, segment_groesse: 1024 * 1024 }
     }
 
@@ -82,7 +82,7 @@ impl Kunde {
     }
 
     fn zeit() -> String {
-        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+        jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
     }
 
     pub fn hev(&self) -> String {
@@ -132,8 +132,9 @@ impl Kunde {
 
     /// Elektronische Unterschrift A006 über die Auftragsdaten.
     pub fn unterschrift(&self, daten: &[u8]) -> Vec<u8> {
-        let k = BlindedSigningKey::<Sha256>::new(self.schluessel.clone());
-        k.sign_with_rng(&mut rand::thread_rng(), &fuer_unterschrift(daten)).to_vec()
+        // rsa 0.10: Signieren ist immer geblindet (Schutz gegen Zeitmessung, Marvin).
+        let k = SigningKey::<Sha256>::new(self.schluessel.clone());
+        k.sign(&fuer_unterschrift(daten)).to_vec()
     }
 
     fn statisch(&mut self, auftrag: &str, segmente: Option<usize>) -> String {

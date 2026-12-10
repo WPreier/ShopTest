@@ -1,0 +1,60 @@
+# Sicherheitsbericht nach CRA (ci/sicherheitsbericht.sh): wöchentlich, nach jedem
+# Merge in main und von Hand. Jeder Bericht wird auf dem Zweig
+# `sicherheitsberichte` abgelegt (berichte/JJJJ/JJJJ-MM-TT-<commit>.md, aktuell.md),
+# damit der Verlauf online und unveränderlich in der Git-Historie liegt.
+name: Sicherheitsbericht
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"   # montags 04:17 UTC
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sicherheitsbericht
+  cancel-in-progress: false
+
+jobs:
+  bericht:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: ci/sicherheitsbericht.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sicherheitsbericht
+          path: ziel/sicherheitsbericht/bericht.*
+      - name: Auf dem Zweig sicherheitsberichte ablegen
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse --short=12 HEAD)
+          tag=$(date -u +%Y-%m-%d)
+          jahr=$(date -u +%Y)
+          git config user.name "Sicherheitsbericht"
+          git config user.email "sicherheitsbericht@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin sicherheitsberichte >/dev/null; then
+            git fetch --depth 1 origin sicherheitsberichte
+            git worktree add /tmp/sb FETCH_HEAD
+            git -C /tmp/sb checkout -B sicherheitsberichte
+          else
+            git worktree add --detach /tmp/sb
+            git -C /tmp/sb checkout --orphan sicherheitsberichte
+            git -C /tmp/sb rm -rfq .
+            printf '# Sicherheitsberichte\n\nAutomatisch erzeugt von `ci/sicherheitsbericht.sh` (CRA Anhang I Teil II). Neuester Bericht: [aktuell.md](aktuell.md).\n' > /tmp/sb/README.md
+          fi
+          mkdir -p "/tmp/sb/berichte/$jahr"
+          cp ziel/sicherheitsbericht/bericht.md "/tmp/sb/berichte/$jahr/$tag-$commit.md"
+          cp ziel/sicherheitsbericht/bericht.json "/tmp/sb/berichte/$jahr/$tag-$commit.json"
+          cp ziel/sicherheitsbericht/bericht.md /tmp/sb/aktuell.md
+          cp ziel/sicherheitsbericht/bericht.json /tmp/sb/aktuell.json
+          git -C /tmp/sb add -A
+          git -C /tmp/sb commit -qm "Sicherheitsbericht $tag ($commit)" || exit 0
+          git -C /tmp/sb push origin sicherheitsberichte

@@ -16,7 +16,7 @@ use sim_kern::Uhr;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let adresse = std::env::var("PAKETSIM_ADRESSE").unwrap_or_else(|_| "127.0.0.1:8091".into());
     let uhr = match std::env::var("PAKETSIM_UHR_START") {
-        Ok(s) => Uhr::fest(chrono::DateTime::parse_from_rfc3339(&s)?.with_timezone(&chrono::Utc)),
+        Ok(s) => Uhr::fest(s.parse::<sim_kern::Zeitpunkt>()?),
         Err(_) => Uhr::echt(),
     };
     let mut orte = Orte::eingebaut();

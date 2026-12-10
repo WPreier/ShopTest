@@ -4,10 +4,11 @@
 //! dem 1. Mai sowie am 25. und 26. Dezember. Für Österreich kommen bei der Buchung keine weiteren
 //! Schließtage hinzu (die Banken buchen SEPA an TARGET-Tagen).
 
-use chrono::{Datelike, Duration, NaiveDate, Weekday};
+use crate::Datum;
+use jiff::civil::Weekday;
 
 /// Ostersonntag nach der gregorianischen Osterformel (Anonymer Gregorianischer Algorithmus).
-pub fn ostersonntag(jahr: i32) -> NaiveDate {
+pub fn ostersonntag(jahr: i32) -> Datum {
     let a = jahr % 19;
     let b = jahr / 100;
     let c = jahr % 100;
@@ -22,38 +23,38 @@ pub fn ostersonntag(jahr: i32) -> NaiveDate {
     let m = (a + 11 * h + 22 * l) / 451;
     let monat = (h + l - 7 * m + 114) / 31;
     let tag = ((h + l - 7 * m + 114) % 31) + 1;
-    NaiveDate::from_ymd_opt(jahr, monat as u32, tag as u32).expect("gültiges Osterdatum")
+    crate::datum(jahr, monat as u32, tag as u32)
 }
 
 /// Ist der Tag ein TARGET-Geschäftstag?
-pub fn geschaeftstag(tag: NaiveDate) -> bool {
-    if matches!(tag.weekday(), Weekday::Sat | Weekday::Sun) {
+pub fn geschaeftstag(tag: Datum) -> bool {
+    if matches!(tag.weekday(), Weekday::Saturday | Weekday::Sunday) {
         return false;
     }
     let (m, d) = (tag.month(), tag.day());
     if (m, d) == (1, 1) || (m, d) == (5, 1) || (m, d) == (12, 25) || (m, d) == (12, 26) {
         return false;
     }
-    let ostern = ostersonntag(tag.year());
-    tag != ostern - Duration::days(2) && tag != ostern + Duration::days(1)
+    let ostern = ostersonntag(i32::from(tag.year()));
+    tag != crate::plus_tage(ostern, -2) && tag != crate::plus_tage(ostern, 1)
 }
 
 /// Der Tag selbst, wenn er ein Geschäftstag ist, sonst der nächste.
-pub fn naechster_oder_gleich(tag: NaiveDate) -> NaiveDate {
+pub fn naechster_oder_gleich(tag: Datum) -> Datum {
     let mut t = tag;
     while !geschaeftstag(t) {
-        t += Duration::days(1);
+        t = crate::plus_tage(t, 1);
     }
     t
 }
 
 /// Der nächste Geschäftstag nach `tag`.
-pub fn naechster(tag: NaiveDate) -> NaiveDate {
-    naechster_oder_gleich(tag + Duration::days(1))
+pub fn naechster(tag: Datum) -> Datum {
+    naechster_oder_gleich(crate::plus_tage(tag, 1))
 }
 
 /// `n` Geschäftstage nach `tag` (n = 0 gibt `tag` zurück, auch wenn es kein Geschäftstag ist).
-pub fn plus_geschaeftstage(tag: NaiveDate, n: u32) -> NaiveDate {
+pub fn plus_geschaeftstage(tag: Datum, n: u32) -> Datum {
     let mut t = tag;
     for _ in 0..n {
         t = naechster(t);
@@ -65,8 +66,8 @@ pub fn plus_geschaeftstage(tag: NaiveDate, n: u32) -> NaiveDate {
 mod tests {
     use super::*;
 
-    fn d(j: i32, m: u32, t: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(j, m, t).unwrap()
+    fn d(j: i32, m: u32, t: u32) -> Datum {
+        crate::datum(j, m, t)
     }
 
     #[test]

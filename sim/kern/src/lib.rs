@@ -14,8 +14,47 @@ pub mod zeit;
 
 pub use uhr::Uhr;
 
-/// Zeitzone, in der Banken und Paketdienste ihre Fristen rechnen.
-pub const ZONE: chrono_tz::Tz = chrono_tz::Europe::Vienna;
+/// Zeitpunkt (UTC), Kalenderdatum und Uhrzeit; seit 0.3.0 aus `jiff` statt `chrono`.
+pub type Zeitpunkt = jiff::Timestamp;
+pub type Datum = jiff::civil::Date;
+pub type Uhrzeit = jiff::civil::Time;
+
+/// Zeitzone, in der Banken und Paketdienste ihre Fristen rechnen (Europe/Vienna,
+/// Zeitzonendaten im Programm eingebaut).
+pub fn zone() -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::get("Europe/Vienna").expect("Zeitzone Europe/Vienna eingebaut")
+}
+
+/// Datum aus Jahr, Monat, Tag; bricht bei ungültigem Datum ab (nur feste Werte im Programm).
+pub fn datum(jahr: i32, monat: u32, tag: u32) -> Datum {
+    Datum::new(jahr as i16, monat as i8, tag as i8).expect("gültiges Datum")
+}
+
+/// Uhrzeit aus Stunde, Minute, Sekunde (nur feste Werte im Programm).
+pub fn uhrzeit(h: u32, m: u32, s: u32) -> Uhrzeit {
+    Uhrzeit::new(h as i8, m as i8, s as i8, 0).expect("gültige Uhrzeit")
+}
+
+/// `n` Kalendertage später (negativ: früher).
+pub fn plus_tage(tag: Datum, n: i64) -> Datum {
+    tag.checked_add(jiff::Span::new().days(n)).expect("Datum im Bereich")
+}
+
+/// Wiener Ortszeit `uhrzeit` am Tag `tag` als Zeitpunkt. In der Lücke der
+/// Sommerzeitumstellung gilt die spätere Zeit, bei Doppelung die frühere.
+pub fn zeitpunkt(tag: Datum, uhrzeit: Uhrzeit) -> Zeitpunkt {
+    zone().to_ambiguous_zoned_datetime(tag.to_datetime(uhrzeit)).compatible().expect("Zeitpunkt im Bereich").timestamp()
+}
+
+/// Wiener Datum eines Zeitpunkts.
+pub fn tag_von(zeit: Zeitpunkt) -> Datum {
+    zeit.to_zoned_datetime(zone()).date()
+}
+
+/// Wiener Uhrzeit eines Zeitpunkts.
+pub fn uhrzeit_von(zeit: Zeitpunkt) -> Uhrzeit {
+    zeit.to_zoned_datetime(zone()).time()
+}
 
 /// Betrag in Cent. Simulatoren rechnen nie mit Gleitkommazahlen.
 pub type Cent = i64;

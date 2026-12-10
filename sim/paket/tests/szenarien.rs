@@ -4,7 +4,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{DateTime, TimeZone, Utc};
+use sim_kern::Zeitpunkt;
 use hmac::{Hmac, Mac};
 use http_body_util::BodyExt;
 use paket_sim::dienst::{Paketdienst, nummer_gueltig};
@@ -17,8 +17,13 @@ use std::collections::HashSet;
 use tower::ServiceExt;
 
 /// Montag, 14.12.2026, 10:00 Wiener Zeit.
-fn start() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, 14, 9, 0, 0).unwrap()
+/// Zeitpunkt in UTC.
+fn um(j: i16, m: i8, t: i8, h: i8, min: i8, s: i8) -> Zeitpunkt {
+    jiff::civil::date(j, m, t).at(h, min, s, 0).to_zoned_datetime(jiff::tz::TimeZone::UTC).unwrap().timestamp()
+}
+
+fn start() -> Zeitpunkt {
+    um(2026, 12, 14, 9, 0, 0)
 }
 
 struct Prueflauf {
@@ -70,7 +75,7 @@ impl Prueflauf {
     }
 
     /// Stellt die Uhr vor und holt (wie ein echter Client nach Ablauf) ein neues Token.
-    async fn uhr_auf(&mut self, t: DateTime<Utc>) {
+    async fn uhr_auf(&mut self, t: Zeitpunkt) {
         self.steuer("/steuer/uhr", json!({ "setzen": t })).await;
         self.anmelden().await;
     }
@@ -163,7 +168,7 @@ async fn sim_13_statusfolge_mit_doppelten_und_vertauschten_webhooks() {
     assert_eq!(m["sendungen"], json!([nr]));
     // Abholung heute 17:00, Zustellung am nächsten Geschäftstag.
     assert_eq!(m["abholung"], json!("2026-12-14T16:00:00Z"));
-    p.uhr_auf(Utc.with_ymd_and_hms(2026, 12, 15, 17, 0, 0).unwrap()).await;
+    p.uhr_auf(um(2026, 12, 15, 17, 0, 0)).await;
     assert_eq!(p.status(&nr).await["status"], "zugestellt");
 
     let (_, _, b) = roh(&p.app, "GET", "/steuer/webhooks", &[("x-steuer-token", "geheim")], String::new()).await;
@@ -204,12 +209,12 @@ async fn sim_14_sendung_verloren() {
     let mut p = Prueflauf::neu().await;
     let nr = anlegen(&p, auftrag("B-14", 1500, "7350", "Oberpullendorf")).await;
     p.api("POST", "/v1/tagesabschluss", None, &[]).await;
-    p.uhr_auf(Utc.with_ymd_and_hms(2026, 12, 14, 22, 0, 0).unwrap()).await;
+    p.uhr_auf(um(2026, 12, 14, 22, 0, 0)).await;
     assert_eq!(p.status(&nr).await["status"], "im_verteilzentrum");
     let (s, _) = p.steuer("/steuer/ereignis", json!({ "sendungsnummer": nr, "art": "verloren" })).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     // Kein weiterer Lauf: Status bleibt "verloren".
-    p.uhr_auf(Utc.with_ymd_and_hms(2026, 12, 18, 12, 0, 0).unwrap()).await;
+    p.uhr_auf(um(2026, 12, 18, 12, 0, 0)).await;
     let v = p.status(&nr).await;
     assert_eq!(v["status"], "verloren");
     assert!(v["ereignisse"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap().contains("Nachforschung"));
@@ -244,7 +249,7 @@ async fn sim_15_retourenetikett_mit_qr_und_status() {
     let (s, _) = p.steuer("/steuer/retoure-abgegeben", json!({ "sendungsnummer": nr })).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     assert_eq!(p.status(&nr).await["status"], "im_paketshop_abgegeben");
-    p.uhr_auf(Utc.with_ymd_and_hms(2026, 12, 15, 17, 0, 0).unwrap()).await;
+    p.uhr_auf(um(2026, 12, 15, 17, 0, 0)).await;
     assert_eq!(p.status(&nr).await["status"], "zugestellt");
 }
 
@@ -257,9 +262,9 @@ async fn sim_16_monatsabrechnung_mit_adresskorrektur() {
     let (s, _, _) = p.api("DELETE", &format!("/v1/sendungen/{storno}"), None, &[]).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     p.api("POST", "/v1/tagesabschluss", None, &[]).await;
-    p.uhr_auf(Utc.with_ymd_and_hms(2026, 12, 15, 6, 0, 0).unwrap()).await;
+    p.uhr_auf(um(2026, 12, 15, 6, 0, 0)).await;
     p.steuer("/steuer/ereignis", json!({ "sendungsnummer": b_nr, "art": "adresse_korrigiert" })).await;
-    p.uhr_auf(Utc.with_ymd_and_hms(2026, 12, 17, 12, 0, 0).unwrap()).await;
+    p.uhr_auf(um(2026, 12, 17, 12, 0, 0)).await;
     assert_eq!(p.status(&a).await["status"], "zugestellt");
     assert_eq!(p.status(&b_nr).await["status"], "zugestellt");
 
@@ -303,13 +308,13 @@ async fn anmeldung_ratenbegrenzung_idempotenz_und_stoerung() {
 
     // Ratenbegrenzung je simulierter Minute
     p.steuer("/steuer/limit", json!({ "je_minute": 2 })).await;
-    p.uhr_auf(start() + chrono::Duration::seconds(120)).await;
+    p.uhr_auf(start() + jiff::SignedDuration::from_secs(120)).await;
     assert_eq!(p.api("GET", "/v1/paketshops?plz=1010", None, &[]).await.0, StatusCode::OK);
     assert_eq!(p.api("GET", "/v1/paketshops?plz=1010", None, &[]).await.0, StatusCode::OK);
     let (s, h, _) = p.api("GET", "/v1/paketshops?plz=1010", None, &[]).await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(h["retry-after"], "60");
-    p.uhr_auf(start() + chrono::Duration::seconds(181)).await;
+    p.uhr_auf(start() + jiff::SignedDuration::from_secs(181)).await;
     assert_eq!(p.api("GET", "/v1/paketshops?plz=1010", None, &[]).await.0, StatusCode::OK);
 
     // Störung: 503 mit Retry-After, danach wieder normal
@@ -320,7 +325,7 @@ async fn anmeldung_ratenbegrenzung_idempotenz_und_stoerung() {
     assert_eq!(p.api("GET", "/v1/paketshops?plz=1010", None, &[]).await.0, StatusCode::OK);
 
     // Token läuft nach einer Stunde ab
-    p.steuer("/steuer/uhr", json!({ "setzen": start() + chrono::Duration::seconds(3800) })).await;
+    p.steuer("/steuer/uhr", json!({ "setzen": start() + jiff::SignedDuration::from_secs(3800) })).await;
     let (s, h, _) = p.api("GET", "/v1/paketshops?plz=1010", None, &[]).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     assert!(h["www-authenticate"].to_str().unwrap().contains("expired"));
@@ -341,8 +346,8 @@ async fn zpl_etikett_und_zustellversuch_im_paketshop() {
     let zpl = String::from_utf8(b).unwrap();
     assert!(zpl.starts_with("^XA") && zpl.contains(&nr));
     p.api("POST", "/v1/tagesabschluss", None, &[]).await;
-    p.uhr_auf(Utc.with_ymd_and_hms(2026, 12, 15, 8, 0, 0).unwrap()).await;
+    p.uhr_auf(um(2026, 12, 15, 8, 0, 0)).await;
     p.steuer("/steuer/ereignis", json!({ "sendungsnummer": nr, "art": "zustellversuch" })).await;
-    p.uhr_auf(Utc.with_ymd_and_hms(2026, 12, 16, 12, 0, 0).unwrap()).await;
+    p.uhr_auf(um(2026, 12, 16, 12, 0, 0)).await;
     assert_eq!(p.status(&nr).await["status"], "im_paketshop");
 }

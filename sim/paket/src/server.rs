@@ -24,7 +24,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Duration, Utc};
+use jiff::SignedDuration;
+use sim_kern::Zeitpunkt;
 use rand::Rng;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,10 +40,10 @@ pub struct Innen {
     /// client_id → client_secret
     pub kunden: HashMap<String, String>,
     /// Token → (client_id, Ablauf)
-    tokens: HashMap<String, (String, DateTime<Utc>)>,
+    tokens: HashMap<String, (String, Zeitpunkt)>,
     pub limit_je_minute: u32,
     /// client_id → (Fensterbeginn, Aufrufe)
-    fenster: HashMap<String, (DateTime<Utc>, u32)>,
+    fenster: HashMap<String, (Zeitpunkt, u32)>,
     /// Anzahl der nächsten Aufrufe, die mit 503 beantwortet werden.
     pub stoerungen: u32,
 }
@@ -159,7 +160,7 @@ async fn token(State(z): State<Zustand>, kopf: HeaderMap, koerper: String) -> Re
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid_client" }))).into_response();
     }
     let t: String = hex::encode(rand::thread_rng().r#gen::<[u8; 24]>());
-    let ablauf = i.dienst.uhr.jetzt() + Duration::seconds(TOKEN_DAUER_S);
+    let ablauf = i.dienst.uhr.jetzt() + SignedDuration::from_secs(TOKEN_DAUER_S);
     i.tokens.insert(t.clone(), (id, ablauf));
     Json(json!({ "access_token": t, "token_type": "Bearer", "expires_in": TOKEN_DAUER_S })).into_response()
 }
@@ -181,11 +182,11 @@ async fn angemeldet(State(z): State<Zustand>, anfrage: Request, weiter: Next) ->
         }
         let limit = i.limit_je_minute;
         let f = i.fenster.entry(kunde).or_insert((jetzt, 0));
-        if jetzt - f.0 >= Duration::seconds(60) {
+        if jetzt.duration_since(f.0) >= SignedDuration::from_secs(60) {
             *f = (jetzt, 0);
         }
         if f.1 >= limit {
-            let rest = (f.0 + Duration::seconds(60) - jetzt).num_seconds().max(1);
+            let rest = (f.0 + SignedDuration::from_secs(60)).duration_since(jetzt).as_secs().max(1);
             return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, rest.to_string())], "Ratenbegrenzung").into_response();
         }
         f.1 += 1;
@@ -268,7 +269,7 @@ async fn tagesabschluss(State(z): State<Zustand>) -> Response {
 
 #[derive(Deserialize)]
 struct Seit {
-    seit: DateTime<Utc>,
+    seit: Zeitpunkt,
 }
 
 async fn aenderungen(State(z): State<Zustand>, Query(q): Query<Seit>) -> Response {
@@ -335,13 +336,13 @@ async fn kunde_anlegen(State(z): State<Zustand>, Json(a): Json<KundeAnfrage>) ->
 #[derive(Deserialize)]
 struct UhrAnfrage {
     vorstellen_sekunden: Option<i64>,
-    setzen: Option<DateTime<Utc>>,
+    setzen: Option<Zeitpunkt>,
 }
 
 async fn uhr(State(z): State<Zustand>, Json(a): Json<UhrAnfrage>) -> Response {
     let mut i = z.sperre();
     if let Some(s) = a.vorstellen_sekunden {
-        i.dienst.uhr.vorstellen(Duration::seconds(s));
+        i.dienst.uhr.vorstellen(SignedDuration::from_secs(s));
     }
     if let Some(t) = a.setzen {
         i.dienst.uhr.setzen(t);

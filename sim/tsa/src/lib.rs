@@ -93,7 +93,8 @@ fn ecdsa() -> AlgorithmIdentifierOwned {
 }
 
 fn neuer_schluessel() -> SigningKey {
-    SigningKey::random(&mut rand::rngs::OsRng)
+    use p256::elliptic_curve::Generate;
+    SigningKey::try_generate_from_rng(&mut getrandom::SysRng).expect("Zufall vom Betriebssystem")
 }
 
 fn zertifikat(
@@ -122,7 +123,7 @@ fn zertifikat(
             .map_err(f)?,
         });
     }
-    let punkt = schluessel.verifying_key().to_encoded_point(false);
+    let punkt = schluessel.verifying_key().to_sec1_point(false);
     let tbs = TbsCertificate {
         version: Version::V3,
         serial_number: SerialNumber::new(&[seriell]).map_err(f)?,

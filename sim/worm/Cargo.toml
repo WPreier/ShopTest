@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "worm-sim"
 description = "Virtueller WORM-Objektspeicher: S3-Teilmenge mit Signature V4, Versionierung und Object Lock (Compliance/Governance)"
 version.workspace = true

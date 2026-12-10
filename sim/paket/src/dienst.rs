@@ -4,11 +4,10 @@ use crate::etikett;
 use crate::orte::Orte;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use sim_kern::{Cent, Uhr, ZONE, kalender};
+use sim_kern::{Cent, Datum, Uhr, Uhrzeit, Zeitpunkt, kalender};
 use std::collections::{BTreeMap, HashMap};
 
 pub const GEWICHT_MAX_G: u32 = 31_500;
@@ -86,7 +85,7 @@ pub struct Feldfehler {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ereignis {
-    pub zeit: DateTime<Utc>,
+    pub zeit: Zeitpunkt,
     pub status: String,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,8 +100,8 @@ pub struct Sendung {
     pub auftrag: Auftrag,
     pub status: String,
     pub ereignisse: Vec<Ereignis>,
-    pub angelegt: DateTime<Utc>,
-    pub geaendert: DateTime<Utc>,
+    pub angelegt: Zeitpunkt,
+    pub geaendert: Zeitpunkt,
     pub manifest: Option<String>,
     pub preis_cent: Cent,
     pub zuschlaege: Vec<(String, Cent)>,
@@ -111,7 +110,7 @@ pub struct Sendung {
 #[derive(Debug, Clone, Serialize)]
 pub struct Webhook {
     pub nr: u64,
-    pub zeit: DateTime<Utc>,
+    pub zeit: Zeitpunkt,
     pub koerper: String,
     pub signatur: String,
     pub zugestellt: bool,
@@ -131,7 +130,7 @@ pub struct WebhookEinstellung {
 
 #[derive(Debug, Clone)]
 struct Geplant {
-    zeit: DateTime<Utc>,
+    zeit: Zeitpunkt,
     nr: u64,
     sendung: String,
     status: &'static str,
@@ -145,9 +144,9 @@ pub struct Paketdienst {
     pub idempotenz: HashMap<String, (Auftrag, String)>,
     pub webhook: WebhookEinstellung,
     pub webhooks: Vec<Webhook>,
-    pub abholzeit: NaiveTime,
+    pub abholzeit: Uhrzeit,
     geplant: Vec<Geplant>,
-    zurueckgehalten: Option<(String, DateTime<Utc>)>,
+    zurueckgehalten: Option<(String, Zeitpunkt)>,
     zaehler: u64,
 }
 
@@ -178,12 +177,12 @@ pub fn nummer_gueltig(n: &str) -> bool {
         && luhn(&n[3..13]) == n[13..].parse::<u32>().unwrap_or(99)
 }
 
-fn zeitpunkt(tag: NaiveDate, uhrzeit: NaiveTime) -> DateTime<Utc> {
-    ZONE.from_local_datetime(&tag.and_time(uhrzeit)).earliest().map(|z| z.with_timezone(&Utc)).unwrap_or_else(|| Utc.from_utc_datetime(&tag.and_time(uhrzeit)))
+fn zeitpunkt(tag: Datum, uhrzeit: Uhrzeit) -> Zeitpunkt {
+    sim_kern::zeitpunkt(tag, uhrzeit)
 }
 
-fn hm(h: u32, m: u32) -> NaiveTime {
-    NaiveTime::from_hms_opt(h, m, 0).expect("Zeit")
+fn hm(h: u32, m: u32) -> Uhrzeit {
+    sim_kern::uhrzeit(h, m, 0)
 }
 
 /// Grundpreis nach Gewicht, Produkt und Land (netto, Cent).
@@ -356,17 +355,17 @@ impl Paketdienst {
     }
 
     /// Tagesabschluss: alle angelegten Sendungen ins Manifest; Abholung zur nächsten Abholzeit.
-    pub fn tagesabschluss(&mut self) -> (String, Vec<String>, DateTime<Utc>) {
+    pub fn tagesabschluss(&mut self) -> (String, Vec<String>, Zeitpunkt) {
         self.verarbeiten();
         let jetzt = self.uhr.jetzt();
-        let heute = jetzt.with_timezone(&ZONE).date_naive();
+        let heute = sim_kern::tag_von(jetzt);
         let mut tag = kalender::naechster_oder_gleich(heute);
-        if tag == heute && jetzt.with_timezone(&ZONE).time() >= self.abholzeit {
+        if tag == heute && sim_kern::uhrzeit_von(jetzt) >= self.abholzeit {
             tag = kalender::naechster(heute);
         }
         let abholung = zeitpunkt(tag, self.abholzeit);
         self.zaehler += 1;
-        let id = format!("MAN-{}-{:04}", heute.format("%Y%m%d"), self.zaehler);
+        let id = format!("MAN-{}-{:04}", heute.strftime("%Y%m%d"), self.zaehler);
         let nummern: Vec<String> = self.sendungen.values().filter(|s| s.status == "angelegt" && !s.retoure).map(|s| s.sendungsnummer.clone()).collect();
         for n in &nummern {
             if let Some(s) = self.sendungen.get_mut(n) {
@@ -378,14 +377,14 @@ impl Paketdienst {
         (id, nummern, abholung)
     }
 
-    fn plane(&mut self, zeit: DateTime<Utc>, nr: &str, status: &'static str, text: &'static str) {
+    fn plane(&mut self, zeit: Zeitpunkt, nr: &str, status: &'static str, text: &'static str) {
         self.zaehler += 1;
         self.geplant.push(Geplant { zeit, nr: self.zaehler, sendung: nr.into(), status, text });
     }
 
     /// Regulärer Lauf ab Übernahme.
-    fn lauf_planen(&mut self, nr: &str, uebernahme: DateTime<Utc>) {
-        let tag = uebernahme.with_timezone(&ZONE).date_naive();
+    fn lauf_planen(&mut self, nr: &str, uebernahme: Zeitpunkt) {
+        let tag = sim_kern::tag_von(uebernahme);
         let zustelltag = kalender::naechster(tag);
         let shop = self.sendungen.get(nr).map(|s| s.auftrag.ziel == Ziel::Paketshop).unwrap_or(false);
         let express = self.sendungen.get(nr).map(|s| s.auftrag.produkt == "express").unwrap_or(false);
@@ -406,7 +405,7 @@ impl Paketdienst {
             return Err("Sendung unbekannt".into());
         }
         let jetzt = self.uhr.jetzt();
-        let heute = jetzt.with_timezone(&ZONE).date_naive();
+        let heute = sim_kern::tag_von(jetzt);
         let morgen = kalender::naechster(heute);
         let (status, text): (&'static str, &'static str) = match art {
             "zustellversuch" => ("zustellversuch", "Empfänger nicht angetroffen, Benachrichtigung hinterlassen"),
@@ -441,7 +440,7 @@ impl Paketdienst {
         Ok(())
     }
 
-    fn ereignis(&mut self, nr: &str, zeit: DateTime<Utc>, status: &str, text: &str, foto: Option<String>) {
+    fn ereignis(&mut self, nr: &str, zeit: Zeitpunkt, status: &str, text: &str, foto: Option<String>) {
         let Some(s) = self.sendungen.get_mut(nr) else { return };
         s.status = status.into();
         s.geaendert = zeit;
@@ -457,10 +456,10 @@ impl Paketdienst {
         self.webhook_melden(koerper, zeit);
     }
 
-    fn webhook_melden(&mut self, koerper: String, zeit: DateTime<Utc>) {
+    fn webhook_melden(&mut self, koerper: String, zeit: Zeitpunkt) {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.webhook.geheimnis.as_bytes()).expect("HMAC nimmt jede Länge");
-        mac.update(format!("{}.{koerper}", zeit.timestamp()).as_bytes());
-        let signatur = format!("t={},sha256={}", zeit.timestamp(), hex::encode(mac.finalize().into_bytes()));
+        mac.update(format!("{}.{koerper}", zeit.as_second()).as_bytes());
+        let signatur = format!("t={},sha256={}", zeit.as_second(), hex::encode(mac.finalize().into_bytes()));
         if self.webhook.vertauschen {
             match self.zurueckgehalten.take() {
                 None => {
@@ -478,13 +477,13 @@ impl Paketdienst {
         self.webhook_einreihen(koerper, signatur, zeit);
     }
 
-    fn signieren(&self, koerper: &str, zeit: DateTime<Utc>) -> String {
+    fn signieren(&self, koerper: &str, zeit: Zeitpunkt) -> String {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.webhook.geheimnis.as_bytes()).expect("HMAC nimmt jede Länge");
-        mac.update(format!("{}.{koerper}", zeit.timestamp()).as_bytes());
-        format!("t={},sha256={}", zeit.timestamp(), hex::encode(mac.finalize().into_bytes()))
+        mac.update(format!("{}.{koerper}", zeit.as_second()).as_bytes());
+        format!("t={},sha256={}", zeit.as_second(), hex::encode(mac.finalize().into_bytes()))
     }
 
-    fn webhook_einreihen(&mut self, koerper: String, signatur: String, zeit: DateTime<Utc>) {
+    fn webhook_einreihen(&mut self, koerper: String, signatur: String, zeit: Zeitpunkt) {
         let mal = if self.webhook.duplikate { 2 } else { 1 };
         for _ in 0..mal {
             self.zaehler += 1;
@@ -528,7 +527,7 @@ impl Paketdienst {
             _ => return Err("keine offene Retoure".into()),
         }
         self.ereignis(nr, jetzt, "im_paketshop_abgegeben", "im Paketshop abgegeben", None);
-        self.lauf_planen(nr, jetzt + Duration::hours(2));
+        self.lauf_planen(nr, jetzt + jiff::SignedDuration::from_hours(2));
         Ok(())
     }
 
@@ -537,8 +536,8 @@ impl Paketdienst {
         self.verarbeiten();
         let mut csv = String::from("sendungsnummer;referenz;angelegt;art;betrag_eur\n");
         for s in self.sendungen.values() {
-            let t = s.angelegt.with_timezone(&ZONE).date_naive();
-            if t.format("%Y-%m").to_string() != format!("{jahr:04}-{monat:02}") || s.status == "storniert" {
+            let t = sim_kern::tag_von(s.angelegt);
+            if t.strftime("%Y-%m").to_string() != format!("{jahr:04}-{monat:02}") || s.status == "storniert" {
                 continue;
             }
             let art = if s.retoure { "Retoure" } else { "Versand" };
@@ -555,7 +554,7 @@ impl Paketdienst {
     }
 
     /// Sendungen, die sich seit `seit` geändert haben.
-    pub fn aenderungen(&mut self, seit: DateTime<Utc>) -> Vec<&Sendung> {
+    pub fn aenderungen(&mut self, seit: Zeitpunkt) -> Vec<&Sendung> {
         self.verarbeiten();
         self.sendungen.values().filter(|s| s.geaendert > seit).collect()
     }

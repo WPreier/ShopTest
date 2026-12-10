@@ -1,13 +1,16 @@
 //! Simulierte Uhr. Läuft mit der echten Zeit mit und kann für Tests vorgestellt oder fest gesetzt werden.
+//!
+//! Seit 0.3.0 auf `jiff` statt `chrono` (RUSTSEC-2026-0543: chrono nicht mehr gepflegt).
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use crate::{Datum, Zeitpunkt};
+use jiff::SignedDuration;
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug)]
 struct Zustand {
     /// Fest gesetzte Zeit (Tests) oder `None` = echte Zeit plus Versatz.
-    fest: Option<DateTime<Utc>>,
-    versatz: Duration,
+    fest: Option<Zeitpunkt>,
+    versatz: SignedDuration,
 }
 
 /// Teilbare Uhr; Klone sehen dieselbe Zeit.
@@ -17,12 +20,12 @@ pub struct Uhr(Arc<Mutex<Zustand>>);
 impl Uhr {
     /// Uhr, die mit der echten Zeit läuft.
     pub fn echt() -> Self {
-        Uhr(Arc::new(Mutex::new(Zustand { fest: None, versatz: Duration::zero() })))
+        Uhr(Arc::new(Mutex::new(Zustand { fest: None, versatz: SignedDuration::ZERO })))
     }
 
     /// Uhr, die auf einem Zeitpunkt steht, bis sie vorgestellt wird.
-    pub fn fest(zeit: DateTime<Utc>) -> Self {
-        Uhr(Arc::new(Mutex::new(Zustand { fest: Some(zeit), versatz: Duration::zero() })))
+    pub fn fest(zeit: Zeitpunkt) -> Self {
+        Uhr(Arc::new(Mutex::new(Zustand { fest: Some(zeit), versatz: SignedDuration::ZERO })))
     }
 
     fn sperre(&self) -> std::sync::MutexGuard<'_, Zustand> {
@@ -30,28 +33,29 @@ impl Uhr {
     }
 
     /// Aktuelle simulierte Zeit.
-    pub fn jetzt(&self) -> DateTime<Utc> {
+    pub fn jetzt(&self) -> Zeitpunkt {
         let z = self.sperre();
-        z.fest.unwrap_or_else(Utc::now) + z.versatz
+        z.fest.unwrap_or_else(Zeitpunkt::now).checked_add(z.versatz).unwrap_or(Zeitpunkt::MAX)
     }
 
     /// Aktuelles Datum in Wien.
-    pub fn heute(&self) -> NaiveDate {
-        self.jetzt().with_timezone(&crate::ZONE).date_naive()
+    pub fn heute(&self) -> Datum {
+        crate::tag_von(self.jetzt())
     }
 
     /// Stellt die Uhr vor. Zurückstellen ist nicht erlaubt (Fristen dürfen nicht rückwärts laufen).
-    pub fn vorstellen(&self, um: Duration) {
-        if um > Duration::zero() {
-            self.sperre().versatz += um;
+    pub fn vorstellen(&self, um: SignedDuration) {
+        if um.is_positive() {
+            let mut z = self.sperre();
+            z.versatz = z.versatz.saturating_add(um);
         }
     }
 
     /// Setzt die Uhr auf einen späteren Zeitpunkt. Frühere Zeitpunkte werden ignoriert.
-    pub fn setzen(&self, auf: DateTime<Utc>) {
+    pub fn setzen(&self, auf: Zeitpunkt) {
         let jetzt = self.jetzt();
         if auf > jetzt {
-            self.vorstellen(auf - jetzt);
+            self.vorstellen(auf.duration_since(jetzt));
         }
     }
 }
@@ -59,18 +63,20 @@ impl Uhr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     #[test]
     fn vorstellen_und_setzen() {
-        let start = Utc.with_ymd_and_hms(2026, 12, 8, 10, 0, 0).unwrap();
+        let start: Zeitpunkt = "2026-12-08T10:00:00Z".parse().unwrap();
         let u = Uhr::fest(start);
         let k = u.clone();
-        u.vorstellen(Duration::hours(2));
-        assert_eq!(k.jetzt(), start + Duration::hours(2));
+        u.vorstellen(SignedDuration::from_hours(2));
+        assert_eq!(k.jetzt(), start + SignedDuration::from_hours(2));
         u.setzen(start); // rückwärts: ignoriert
-        assert_eq!(u.jetzt(), start + Duration::hours(2));
-        u.vorstellen(Duration::hours(-5)); // negativ: ignoriert
-        assert_eq!(u.jetzt(), start + Duration::hours(2));
+        assert_eq!(u.jetzt(), start + SignedDuration::from_hours(2));
+        u.vorstellen(SignedDuration::from_hours(-5)); // negativ: ignoriert
+        assert_eq!(u.jetzt(), start + SignedDuration::from_hours(2));
+        // Wiener Datum: 23:30 UTC am 8.12. ist in Wien schon der 9.12.
+        let spaet = Uhr::fest("2026-12-08T23:30:00Z".parse().unwrap());
+        assert_eq!(spaet.heute(), crate::datum(2026, 12, 9));
     }
 }

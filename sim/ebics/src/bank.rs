@@ -6,9 +6,8 @@
 use crate::codes::{self, Code};
 use crate::ebics::{Teilnehmer, Transaktion};
 use crate::iso::{self, Buchung, CamtArt, Einzelheit, Statusbericht, Verfahren};
-use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use serde::Serialize;
-use sim_kern::{iban, kalender, Cent, Uhr, ZONE};
+use sim_kern::{iban, kalender, Cent, Datum, Uhr, Uhrzeit, Zeitpunkt};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// Einstellungen der Bank.
@@ -16,9 +15,9 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 pub struct Einstellungen {
     pub host_id: String,
     /// Annahmeschluss für Aufträge mit Ausführung am selben Tag (Wiener Zeit).
-    pub annahmeschluss: NaiveTime,
+    pub annahmeschluss: Uhrzeit,
     /// Uhrzeit des Tagesabschlusses (camt.053).
-    pub tagesabschluss: NaiveTime,
+    pub tagesabschluss: Uhrzeit,
     /// Gebühr je Rücklastschrift, die dem Gläubiger belastet wird.
     pub ruecklastschrift_gebuehr: Cent,
     /// Größe der Segmente beim Herunterladen (komprimierte Bytes).
@@ -29,8 +28,8 @@ impl Default for Einstellungen {
     fn default() -> Self {
         Einstellungen {
             host_id: "PPCSIM".into(),
-            annahmeschluss: NaiveTime::from_hms_opt(15, 0, 0).expect("Zeit"),
-            tagesabschluss: NaiveTime::from_hms_opt(18, 0, 0).expect("Zeit"),
+            annahmeschluss: sim_kern::uhrzeit(15, 0, 0),
+            tagesabschluss: sim_kern::uhrzeit(18, 0, 0),
             ruecklastschrift_gebuehr: 350,
             segment_groesse: 1024 * 1024,
         }
@@ -49,7 +48,7 @@ pub struct Konto {
     pub buchungen: Vec<Buchung>,
     pub auszug_nr: u32,
     pub saldo_letzter_auszug: Cent,
-    pub letzter_auszug: Option<NaiveDate>,
+    pub letzter_auszug: Option<Datum>,
 }
 
 /// Konto bei einer anderen Bank (für Empfängerüberprüfung, Rückgaben und Lastschriften).
@@ -70,7 +69,7 @@ pub struct Dokument {
     pub dienst: &'static str,
     pub nachricht: &'static str,
     pub inhalt: String,
-    pub erstellt: DateTime<Utc>,
+    pub erstellt: Zeitpunkt,
     pub quittiert: bool,
 }
 
@@ -96,7 +95,7 @@ enum Termin {
 
 #[derive(Debug, Clone)]
 struct Geplant {
-    zeit: DateTime<Utc>,
+    zeit: Zeitpunkt,
     nr: u64,
     termin: Termin,
 }
@@ -108,7 +107,7 @@ pub struct Eingezogen {
     pub glaeubiger_iban: String,
     pub zahler_iban: String,
     pub betrag: Cent,
-    pub buchungstag: NaiveDate,
+    pub buchungstag: Datum,
     #[serde(skip)]
     pub verfahren: Verfahren,
     #[serde(skip)]
@@ -133,27 +132,23 @@ pub struct Bank {
     geplant: Vec<Geplant>,
     msg_ids: HashSet<(String, String)>,
     zaehler: u64,
-    letzter_abschluss: NaiveDate,
-    pub bank_schluessel: rsa::RsaPrivateKey,
+    letzter_abschluss: Datum,
+    pub bank_schluessel: rsa::PrivateKey,
 }
 
 /// Zeitpunkt `uhrzeit` am Tag `tag` in Wien als UTC.
-pub fn zeitpunkt(tag: NaiveDate, uhrzeit: NaiveTime) -> DateTime<Utc> {
-    ZONE.from_local_datetime(&tag.and_time(uhrzeit))
-        .earliest()
-        .unwrap_or_else(|| Utc.from_utc_datetime(&tag.and_time(uhrzeit)).with_timezone(&ZONE))
-        .with_timezone(&Utc)
+pub fn zeitpunkt(tag: Datum, uhrzeit: Uhrzeit) -> Zeitpunkt {
+    sim_kern::zeitpunkt(tag, uhrzeit)
 }
 
-fn tag_von(zeit: DateTime<Utc>) -> NaiveDate {
-    zeit.with_timezone(&ZONE).date_naive()
+fn tag_von(zeit: Zeitpunkt) -> Datum {
+    sim_kern::tag_von(zeit)
 }
 
 impl Bank {
     /// Neue Bank. `schluessel_bits` = Größe der Bankschlüssel (Tests: 1024, Betrieb: 2048 oder mehr).
     pub fn neu(uhr: Uhr, einst: Einstellungen, schluessel_bits: usize) -> Self {
-        let mut rng = rand::thread_rng();
-        let bank_schluessel = rsa::RsaPrivateKey::new(&mut rng, schluessel_bits).expect("RSA-Schlüssel");
+        let bank_schluessel = rsa::PrivateKey::new(&mut getrandom::SysRng, schluessel_bits).expect("RSA-Schlüssel");
         let heute = uhr.heute();
         Bank {
             uhr,
@@ -170,7 +165,7 @@ impl Bank {
             geplant: Vec::new(),
             msg_ids: HashSet::new(),
             zaehler: 0,
-            letzter_abschluss: heute - Duration::days(1),
+            letzter_abschluss: sim_kern::plus_tage(heute, -1),
             bank_schluessel,
         }
     }
@@ -238,19 +233,19 @@ impl Bank {
 
     // ------------------------------------------------------------ Dokumente
 
-    fn dokument(&mut self, partner: &str, dienst: &'static str, nachricht: &'static str, inhalt: String, zeit: DateTime<Utc>) {
+    fn dokument(&mut self, partner: &str, dienst: &'static str, nachricht: &'static str, inhalt: String, zeit: Zeitpunkt) {
         let id = self.naechste_nummer();
         self.dokumente.push(Dokument { id, partner: partner.into(), dienst, nachricht, inhalt, erstellt: zeit, quittiert: false });
     }
 
-    fn statusbericht(&mut self, partner: &str, zeit: DateTime<Utc>, mut s: Statusbericht) {
+    fn statusbericht(&mut self, partner: &str, zeit: Zeitpunkt, mut s: Statusbericht) {
         s.msg_id = format!("PSR{:010}", self.naechste_nummer());
         s.erstellt = zeit;
         let xml = iso::pain002_schreiben(&s);
         self.dokument(partner, "PSR", "pain.002", xml, zeit);
     }
 
-    fn avis(&mut self, iban: &str, buchung: &Buchung, zeit: DateTime<Utc>) {
+    fn avis(&mut self, iban: &str, buchung: &Buchung, zeit: Zeitpunkt) {
         let Some(konto) = self.konten.get(iban) else { return };
         let Some(partner) = konto.partner.clone() else { return };
         let inhaber = konto.inhaber.clone();
@@ -271,7 +266,7 @@ impl Bank {
     }
 
     /// Bucht auf ein Konto der Bank und erzeugt die Einzelbenachrichtigung.
-    fn buchen(&mut self, iban: &str, betrag: Cent, code: (&str, &str, &str), einzelheiten: Vec<Einzelheit>, zeit: DateTime<Utc>) -> Option<Buchung> {
+    fn buchen(&mut self, iban: &str, betrag: Cent, code: (&str, &str, &str), einzelheiten: Vec<Einzelheit>, zeit: Zeitpunkt) -> Option<Buchung> {
         let referenz = self.referenz();
         let tag = tag_von(zeit);
         let konto = self.konten.get_mut(iban)?;
@@ -317,9 +312,9 @@ impl Bank {
 
     // ------------------------------------------------------------ Einreichung
 
-    fn ausfuehrungstag(&self, gewuenscht: NaiveDate, zeit: DateTime<Utc>) -> NaiveDate {
+    fn ausfuehrungstag(&self, gewuenscht: Datum, zeit: Zeitpunkt) -> Datum {
         let heute = tag_von(zeit);
-        let lokal = zeit.with_timezone(&ZONE).time();
+        let lokal = sim_kern::uhrzeit_von(zeit);
         let frueheste = if kalender::geschaeftstag(heute) && lokal < self.einst.annahmeschluss {
             heute
         } else {
@@ -388,7 +383,7 @@ impl Bank {
                 self.plane(zeit, termin);
             } else {
                 let tag = self.ausfuehrungstag(block.ausfuehrung, zeit);
-                let wann = zeitpunkt(tag, NaiveTime::from_hms_opt(8, 0, 0).expect("Zeit")).max(zeit);
+                let wann = zeitpunkt(tag, sim_kern::uhrzeit(8, 0, 0)).max(zeit);
                 self.plane(wann, termin);
             }
         }
@@ -464,7 +459,7 @@ impl Bank {
             block.posten = gut;
             block.faelligkeit = faellig;
             block.glaeubiger_iban = iban::normalisieren(&block.glaeubiger_iban);
-            let wann = zeitpunkt(faellig, NaiveTime::from_hms_opt(8, 0, 0).expect("Zeit"));
+            let wann = zeitpunkt(faellig, sim_kern::uhrzeit(8, 0, 0));
             self.plane(wann, Termin::Lastschrift { partner: partner.into(), msg_id: datei.msg_id.clone(), block });
         }
         let gruppen_status = if angenommen_gesamt == datei.anzahl { "ACCP" } else if angenommen_gesamt == 0 { "RJCT" } else { "PART" };
@@ -485,7 +480,7 @@ impl Bank {
         Ok(())
     }
 
-    fn plane(&mut self, zeit: DateTime<Utc>, termin: Termin) {
+    fn plane(&mut self, zeit: Zeitpunkt, termin: Termin) {
         let nr = self.naechste_nummer();
         self.geplant.push(Geplant { zeit, nr, termin });
     }
@@ -530,7 +525,7 @@ impl Bank {
         if e.verfahren == Verfahren::B2b {
             return Err("B2B-Lastschriften kennen keinen Widerspruch".into());
         }
-        if heute > e.buchungstag + Duration::weeks(8) {
+        if heute > sim_kern::plus_tage(e.buchungstag, 56) {
             return Err("Frist von 8 Wochen abgelaufen".into());
         }
         let termin = Termin::Rueckgabe { glaeubiger_iban: e.glaeubiger_iban.clone(), einzelheit: e.einzelheit.clone(), verfahren: e.verfahren, grund: "MD06".into() };
@@ -563,7 +558,7 @@ impl Bank {
         }
     }
 
-    fn ausfuehren(&mut self, zeit: DateTime<Utc>, termin: Termin) {
+    fn ausfuehren(&mut self, zeit: Zeitpunkt, termin: Termin) {
         match termin {
             Termin::Ueberweisung { partner, msg_id, block } => self.ueberweisung_ausfuehren(zeit, &partner, &msg_id, block),
             Termin::Lastschrift { partner, msg_id, block } => self.lastschrift_einziehen(zeit, &partner, &msg_id, block),
@@ -587,7 +582,7 @@ impl Bank {
         }
     }
 
-    fn ueberweisung_ausfuehren(&mut self, zeit: DateTime<Utc>, partner: &str, msg_id: &str, block: iso::UeberweisungsBlock) {
+    fn ueberweisung_ausfuehren(&mut self, zeit: Zeitpunkt, partner: &str, msg_id: &str, block: iso::UeberweisungsBlock) {
         let von = block.auftraggeber_iban.clone();
         let Some(konto) = self.konten.get(&von) else { return };
         let verfuegbar = konto.saldo + konto.kreditrahmen;
@@ -657,7 +652,7 @@ impl Bank {
         }
         // Empfängerseite
         let rueck_tag = kalender::plus_geschaeftstage(tag_von(zeit), 2);
-        let rueck_zeit = zeitpunkt(rueck_tag, NaiveTime::from_hms_opt(10, 0, 0).expect("Zeit"));
+        let rueck_zeit = zeitpunkt(rueck_tag, sim_kern::uhrzeit(10, 0, 0));
         for e in einzel {
             let ziel = e.gegen_iban.clone();
             let geschlossen = self.konten.get(&ziel).map(|k| k.geschlossen).or_else(|| self.fremd.get(&ziel).map(|f| f.geschlossen)).unwrap_or(false);
@@ -671,7 +666,7 @@ impl Bank {
         }
     }
 
-    fn lastschrift_einziehen(&mut self, zeit: DateTime<Utc>, partner: &str, msg_id: &str, block: iso::LastschriftBlock) {
+    fn lastschrift_einziehen(&mut self, zeit: Zeitpunkt, partner: &str, msg_id: &str, block: iso::LastschriftBlock) {
         let tag = tag_von(zeit);
         let mut eingezogen = Vec::new();
         let mut abgelehnt = Vec::new();
@@ -751,7 +746,7 @@ impl Bank {
             let zurueck = grund.is_some();
             if let Some((g, tage)) = grund {
                 let rt = kalender::plus_geschaeftstage(tag, tage.max(1));
-                let rz = zeitpunkt(rt, NaiveTime::from_hms_opt(10, 0, 0).expect("Zeit"));
+                let rz = zeitpunkt(rt, sim_kern::uhrzeit(10, 0, 0));
                 self.plane(rz, Termin::Rueckgabe { glaeubiger_iban: block.glaeubiger_iban.clone(), einzelheit: e.clone(), verfahren: block.verfahren, grund: g });
             }
             self.eingezogen.push(Eingezogen {
@@ -767,7 +762,7 @@ impl Bank {
         }
     }
 
-    fn tagesabschluss(&mut self, tag: NaiveDate, zeit: DateTime<Utc>) {
+    fn tagesabschluss(&mut self, tag: Datum, zeit: Zeitpunkt) {
         let ibans: Vec<String> = self.konten.values().filter(|k| k.partner.is_some()).map(|k| k.iban.clone()).collect();
         for i in ibans {
             let (partner, inhaber, buchungen, anfang, schluss, nr) = {
@@ -811,7 +806,7 @@ impl Bank {
 fn gruppe_abgelehnt(msg_id: &str, name: &str, anzahl: usize, grund: &'static str) -> Statusbericht {
     Statusbericht {
         msg_id: String::new(),
-        erstellt: Utc::now(),
+        erstellt: Zeitpunkt::now(),
         orig_msg_id: msg_id.into(),
         orig_msg_name: name.into(),
         orig_anzahl: anzahl,
