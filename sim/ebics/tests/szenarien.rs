@@ -1,6 +1,6 @@
 //! Szenarien SIM-01 bis SIM-10 aus dem Plan (Kap. 31) gegen die virtuelle Bank.
 
-use chrono::{Duration, NaiveDate, NaiveTime};
+use jiff::SignedDuration;
 use ebics_sim::bank::{Bank, Einstellungen, zeitpunkt};
 use ebics_sim::ebics::Status;
 use ebics_sim::kunde::{Antwort, Kunde};
@@ -10,12 +10,12 @@ const PPC: &str = "AT611904300234573201";
 const KUNDE_A: &str = "DE89370400440532013000";
 const GLAEUBIGER_ID: &str = "DE98ZZZ09999999999";
 
-fn um(j: i32, m: u32, t: u32, h: u32, min: u32) -> chrono::DateTime<chrono::Utc> {
-    zeitpunkt(NaiveDate::from_ymd_opt(j, m, t).unwrap(), NaiveTime::from_hms_opt(h, min, 0).unwrap())
+fn um(j: i32, m: u32, t: u32, h: u32, min: u32) -> sim_kern::Zeitpunkt {
+    zeitpunkt(sim_kern::datum(j, m, t), sim_kern::uhrzeit(h, min, 0))
 }
 
 /// Bank mit freigeschaltetem Teilnehmer PPC/WOLF und Firmenkonto.
-fn aufbau(start: chrono::DateTime<chrono::Utc>) -> (Bank, Kunde) {
+fn aufbau(start: sim_kern::Zeitpunkt) -> (Bank, Kunde) {
     let mut bank = Bank::neu(Uhr::fest(start), Einstellungen::default(), 1024);
     bank.teilnehmer.insert(("PPC".into(), "WOLF".into()), ebics_sim::ebics::Teilnehmer::neu("PPC", "WOLF", "Wolfgang"));
     bank.konto_anlegen(PPC, "PPC Penguin Power Communication", Some("PPC"), 1_000_000, 0).unwrap();
@@ -148,7 +148,7 @@ fn sim_03_doppelte_msgid() {
     assert_eq!(psr.len(), 2);
     assert!(psr[0].contains("<GrpSts>ACCP</GrpSts>"));
     assert!(psr[1].contains("<GrpSts>RJCT</GrpSts>") && psr[1].contains("<Cd>DU01</Cd>"));
-    bank.uhr.vorstellen(Duration::hours(1));
+    bank.uhr.vorstellen(SignedDuration::from_hours(1));
     bank.verarbeiten();
     assert_eq!(saldo(&bank, PPC), 1_000_000 - 2500, "genau eine Belastung");
 }
@@ -166,7 +166,7 @@ fn sim_04_annahmeschluss_vor_feiertagen() {
     bank.verarbeiten();
     assert_eq!(saldo(&bank, PPC), 999_000);
     let b = bank.konten[PPC].buchungen.last().unwrap();
-    assert_eq!(b.buchungstag, NaiveDate::from_ymd_opt(2026, 12, 28).unwrap());
+    assert_eq!(b.buchungstag, sim_kern::datum(2026, 12, 28));
 }
 
 #[test]
@@ -228,10 +228,10 @@ fn sim_08_widerspruch_acht_wochen() {
     bank.uhr.setzen(um(2026, 12, 10, 9, 0));
     bank.verarbeiten();
     assert_eq!(saldo(&bank, PPC), 1_007_000);
-    bank.uhr.vorstellen(Duration::weeks(7));
+    bank.uhr.vorstellen(SignedDuration::from_hours(1176));
     bank.widerspruch("L1").unwrap();
     assert_eq!(saldo(&bank, PPC), 1_007_000 - 3000 - 350);
-    bank.uhr.vorstellen(Duration::weeks(2));
+    bank.uhr.vorstellen(SignedDuration::from_hours(336));
     assert!(bank.widerspruch("L2").unwrap_err().contains("8 Wochen"));
     assert!(bank.widerspruch("L1").is_err(), "kein zweiter Widerspruch");
 }
@@ -272,7 +272,7 @@ fn sammelbuchung_und_deckung() {
     let (mut bank, mut kunde) = aufbau(um(2026, 12, 8, 9, 0));
     let xml = pain001("M-SAMMEL", "2026-12-08", &[("E1", "A", KUNDE_A, "6000.00"), ("E2", "B", KUNDE_A, "6000.00")], true);
     assert!(hochladen(&mut bank, &mut kunde, "SCT", "pain.001", &xml).ok());
-    bank.uhr.vorstellen(Duration::hours(1));
+    bank.uhr.vorstellen(SignedDuration::from_hours(1));
     bank.verarbeiten();
     let psr = alle_psr(&mut bank, &mut kunde);
     assert!(psr.last().unwrap().contains("<Cd>AM04</Cd>"), "Sammelbuchung ohne Deckung abgelehnt");

@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let bits = std::env::var("PPCSIM_SCHLUESSEL_BITS").ok().and_then(|s| s.parse().ok()).unwrap_or(2048);
     let uhr = match std::env::var("PPCSIM_UHR_START") {
-        Ok(s) => Uhr::fest(chrono::DateTime::parse_from_rfc3339(&s)?.with_timezone(&chrono::Utc)),
+        Ok(s) => Uhr::fest(s.parse::<sim_kern::Zeitpunkt>()?),
         Err(_) => Uhr::echt(),
     };
     let token = std::env::var("PPCSIM_STEUER_TOKEN").ok();

@@ -20,8 +20,8 @@ use roxmltree::{Document, Node};
 use rsa::pss::{Signature, VerifyingKey};
 use rsa::signature::Verifier;
 use rsa::traits::PublicKeyParts;
-use rsa::{BigUint, RsaPublicKey};
-use sha2::Sha256;
+use rsa::{BoxedUint, PublicKey as RsaPublicKey};
+use rsa::sha2::Sha256;
 use sim_kern::xml::text as x;
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -95,14 +95,14 @@ fn text(n: Node, name: &str) -> Option<String> {
 fn schluessel_lesen(n: Node) -> Option<RsaPublicKey> {
     let m = B64.decode(text(n, "Modulus")?).ok()?;
     let e = B64.decode(text(n, "Exponent")?).ok()?;
-    RsaPublicKey::new(BigUint::from_bytes_be(&m), BigUint::from_bytes_be(&e)).ok()
+    RsaPublicKey::new(BoxedUint::from_be_slice_vartime(&m), BoxedUint::from_be_slice_vartime(&e)).ok()
 }
 
 fn schluessel_xml(k: &RsaPublicKey) -> String {
     format!(
         "<PubKeyValue><ds:RSAKeyValue xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:Modulus>{}</ds:Modulus><ds:Exponent>{}</ds:Exponent></ds:RSAKeyValue></PubKeyValue>",
-        B64.encode(k.n().to_bytes_be()),
-        B64.encode(k.e().to_bytes_be())
+        B64.encode(k.n_bytes()),
+        B64.encode(k.e_bytes())
     )
 }
 

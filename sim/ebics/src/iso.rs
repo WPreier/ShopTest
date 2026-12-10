@@ -3,7 +3,7 @@
 //! Gelesen wird namensraumunabhängig über lokale Elementnamen, damit die Versionen
 //! pain.001.001.03 bis .09 und pain.008.001.02 bis .08 angenommen werden.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use sim_kern::{Datum, Zeitpunkt};
 use roxmltree::{Document, Node};
 use sim_kern::{betrag_lesen, betrag_text, xml::text as x, Cent};
 
@@ -38,8 +38,8 @@ fn pfad(n: Node, p: &str) -> Option<String> {
     akt.text().map(|t| t.trim().to_string())
 }
 
-fn datum(t: &str) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(t.get(..10)?, "%Y-%m-%d").ok()
+fn datum(t: &str) -> Option<Datum> {
+    t.get(..10)?.parse::<Datum>().ok()
 }
 
 // ---------------------------------------------------------------- pain.001
@@ -57,7 +57,7 @@ pub struct Ueberweisung {
 #[derive(Debug, Clone)]
 pub struct UeberweisungsBlock {
     pub pmt_inf_id: String,
-    pub ausfuehrung: NaiveDate,
+    pub ausfuehrung: Datum,
     pub auftraggeber_name: String,
     pub auftraggeber_iban: String,
     pub sammelbuchung: bool,
@@ -147,7 +147,7 @@ pub struct Lastschrift {
     pub betrag: Option<Cent>,
     pub waehrung: String,
     pub mandat: String,
-    pub mandat_datum: Option<NaiveDate>,
+    pub mandat_datum: Option<Datum>,
     pub zahler_name: String,
     pub zahler_iban: String,
     pub zweck: String,
@@ -158,7 +158,7 @@ pub struct LastschriftBlock {
     pub pmt_inf_id: String,
     pub verfahren: Verfahren,
     pub sequenz: String,
-    pub faelligkeit: NaiveDate,
+    pub faelligkeit: Datum,
     pub glaeubiger_name: String,
     pub glaeubiger_iban: String,
     pub glaeubiger_id: String,
@@ -286,7 +286,7 @@ pub struct BlockStatus {
 #[derive(Debug, Clone)]
 pub struct Statusbericht {
     pub msg_id: String,
-    pub erstellt: DateTime<Utc>,
+    pub erstellt: Zeitpunkt,
     pub orig_msg_id: String,
     pub orig_msg_name: String,
     pub orig_anzahl: usize,
@@ -299,7 +299,7 @@ pub fn pain002_schreiben(s: &Statusbericht) -> String {
     let mut o = String::new();
     o.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
     o.push_str(r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.10"><CstmrPmtStsRpt>"#);
-    o.push_str(&format!("<GrpHdr><MsgId>{}</MsgId><CreDtTm>{}</CreDtTm></GrpHdr>", x(&s.msg_id), s.erstellt.format("%Y-%m-%dT%H:%M:%SZ")));
+    o.push_str(&format!("<GrpHdr><MsgId>{}</MsgId><CreDtTm>{}</CreDtTm></GrpHdr>", x(&s.msg_id), s.erstellt.strftime("%Y-%m-%dT%H:%M:%SZ")));
     o.push_str(&format!(
         "<OrgnlGrpInfAndSts><OrgnlMsgId>{}</OrgnlMsgId><OrgnlMsgNmId>{}</OrgnlMsgNmId><OrgnlNbOfTxs>{}</OrgnlNbOfTxs><GrpSts>{}</GrpSts>",
         x(&s.orig_msg_id),
@@ -345,8 +345,8 @@ pub struct Einzelheit {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Buchung {
     pub referenz: String,
-    pub buchungstag: NaiveDate,
-    pub valuta: NaiveDate,
+    pub buchungstag: Datum,
+    pub valuta: Datum,
     pub betrag: Cent,
     /// Geschäftsvorfallcode (Domain, Familie, Unterfamilie), z. B. PMNT/RCDT/ESCT.
     pub code: (String, String, String),
@@ -367,18 +367,18 @@ pub enum CamtArt {
 pub struct Camt<'a> {
     pub art: CamtArt,
     pub msg_id: String,
-    pub erstellt: DateTime<Utc>,
+    pub erstellt: Zeitpunkt,
     pub iban: &'a str,
     pub inhaber: &'a str,
     pub folgenummer: u32,
-    pub von: NaiveDate,
-    pub bis: NaiveDate,
+    pub von: Datum,
+    pub bis: Datum,
     /// Anfangs- und Schlusssaldo (nur camt.052/053).
     pub salden: Option<(Cent, Cent)>,
     pub buchungen: &'a [Buchung],
 }
 
-fn saldo_xml(art: &str, betrag: Cent, tag: NaiveDate) -> String {
+fn saldo_xml(art: &str, betrag: Cent, tag: Datum) -> String {
     let ind = if betrag < 0 { "DBIT" } else { "CRDT" };
     format!(
         "<Bal><Tp><CdOrPrtry><Cd>{art}</Cd></CdOrPrtry></Tp><Amt Ccy=\"EUR\">{}</Amt><CdtDbtInd>{ind}</CdtDbtInd><Dt><Dt>{tag}</Dt></Dt></Bal>",
@@ -451,7 +451,7 @@ pub fn camt_schreiben(c: &Camt) -> String {
         CamtArt::Auszug053 => ("camt.053.001.08", "BkToCstmrStmt", "Stmt"),
         CamtArt::Avis054 => ("camt.054.001.08", "BkToCstmrDbtCdtNtfctn", "Ntfctn"),
     };
-    let zeit = c.erstellt.format("%Y-%m-%dT%H:%M:%SZ");
+    let zeit = c.erstellt.strftime("%Y-%m-%dT%H:%M:%SZ");
     let mut o = String::new();
     o.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
     o.push_str(&format!("<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:{ns}\"><{wurzel}>"));

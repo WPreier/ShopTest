@@ -11,7 +11,9 @@ Test-Applikation für PPCShop. Dieses Repository enthält zuerst die zwei **Simu
 | `worm-sim` | `sim/worm` | virtueller WORM-Speicher: S3-Teilmenge mit SigV4, Versionierung und Object Lock (COMPLIANCE/GOVERNANCE), O-09 |
 | `signier-sim` | `sim/signier` | virtueller Signierdienst (Signier-VM): Protokoll v1 mit HMAC je Client, Journal-Siegel Ed25519 + ML-DSA-65, O-32 |
 
-Sprache Rust (Edition 2024), kein `unsafe`, keine externen Dienste. Alle Simulatoren laufen ohne Datenbank im Speicher.
+Sprache Rust (Edition 2024), kein `unsafe`, keine externen Dienste. Alle Simulatoren laufen ohne Datenbank im Speicher. Version 0.3.0, Änderungen im [CHANGELOG](CHANGELOG.md).
+
+**Sicherheit (CRA):** `ci/sicherheitsbericht.sh` erzeugt den Sicherheitsbericht (Ampel, Schwachstellen, Lizenzen, Geheimnisse); der aktuelle Bericht liegt auf dem Zweig [`sicherheitsberichte`](https://github.com/WPreier/ShopTest/tree/sicherheitsberichte). Verfahren: [docs/sicherheitsaudit.md](docs/sicherheitsaudit.md), Meldungen: [SECURITY.md](SECURITY.md).
 
 ```sh
 cargo test --workspace            # 50 Tests, darunter SIM-01 bis SIM-16

@@ -14,7 +14,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Duration, Utc};
+use sim_kern::Zeitpunkt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sim_kern::{Cent, iban};
@@ -239,13 +239,13 @@ async fn widerspruch(State(z): State<Zustand>, Json(a): Json<WiderspruchAnfrage>
 #[derive(Deserialize)]
 struct UhrAnfrage {
     vorstellen_sekunden: Option<i64>,
-    setzen: Option<DateTime<Utc>>,
+    setzen: Option<Zeitpunkt>,
 }
 
 async fn uhr(State(z): State<Zustand>, Json(a): Json<UhrAnfrage>) -> Response {
     let mut b = z.bank();
     if let Some(s) = a.vorstellen_sekunden {
-        b.uhr.vorstellen(Duration::seconds(s));
+        b.uhr.vorstellen(jiff::SignedDuration::from_secs(s));
     }
     if let Some(t) = a.setzen {
         b.uhr.setzen(t);

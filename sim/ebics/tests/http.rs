@@ -2,7 +2,6 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use chrono::{NaiveDate, NaiveTime};
 use ebics_sim::bank::{Bank, Einstellungen, zeitpunkt};
 use ebics_sim::kunde::{Antwort, Kunde};
 use ebics_sim::server::{Zustand, router};
@@ -42,7 +41,7 @@ fn pain001(msg_id: &str) -> String {
 
 #[tokio::test]
 async fn sim_10_zeitueberschreitung_beim_hochladen() {
-    let start = zeitpunkt(NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(), NaiveTime::from_hms_opt(9, 0, 0).unwrap());
+    let start = zeitpunkt(sim_kern::datum(2026, 12, 8), sim_kern::uhrzeit(9, 0, 0));
     let bank = Bank::neu(Uhr::fest(start), Einstellungen::default(), 1024);
     let app = router(Zustand::neu(bank, Some("geheim".into())));
 
@@ -112,7 +111,7 @@ async fn sim_10_zeitueberschreitung_beim_hochladen() {
 
 #[tokio::test]
 async fn eingang_und_widerspruch_ueber_steuer_api() {
-    let start = zeitpunkt(NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(), NaiveTime::from_hms_opt(9, 0, 0).unwrap());
+    let start = zeitpunkt(sim_kern::datum(2026, 12, 8), sim_kern::uhrzeit(9, 0, 0));
     let app = router(Zustand::neu(Bank::neu(Uhr::fest(start), Einstellungen::default(), 1024), None));
     steuer(&app, "/steuer/konto", json!({"iban":PPC,"inhaber":"PPC","partner":"PPC"})).await;
     let (s, v) = steuer(&app, "/steuer/eingang", json!({"an_iban":PPC,"betrag_cent":4200,"von_name":"Kunde","von_iban":"DE89370400440532013000","zweck":"RE-1"})).await;

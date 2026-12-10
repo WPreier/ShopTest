@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "signier-sim"
 description = "Virtueller Signierdienst (Signier-VM): Protokoll v1 mit HMAC je Client, Journal-Siegel mit Ed25519 und ML-DSA-65 (RustCrypto)"
 version.workspace = true
